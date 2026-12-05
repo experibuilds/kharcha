@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useStore } from "./App";
-import { errMsg, supabase } from "./lib";
+import { catList, errMsg, fmt, supabase } from "./lib";
 
 export default function Settings() {
   const s = useStore();
   const p = s.profile;
-  const [f, setF] = useState({ display_name: p.display_name || "", saving_pct: String(p.saving_pct), emergency_months: String(p.emergency_months), cash_now: String(p.cash_now) });
+  const [f, setF] = useState({ display_name: p.display_name || "", saving_pct: String(p.saving_pct), emergency_months: String(p.emergency_months), cash_now: String(p.cash_now), my_rate: p.my_rate ? String(p.my_rate) : "", partner_label: p.partner_label || "Wife" });
   const [busy, setBusy] = useState(false);
   const up = (k: keyof typeof f, v: string) => setF({ ...f, [k]: v });
   async function save() {
@@ -15,6 +15,8 @@ export default function Settings() {
       saving_pct: Math.min(100, Math.max(0, Number(f.saving_pct) || 0)),
       emergency_months: Math.min(24, Math.max(1, parseInt(f.emergency_months) || 3)),
       cash_now: Number(f.cash_now.replace(",", ".")) || 0,
+      my_rate: Number(f.my_rate.replace(",", ".")) > 0 ? Number(f.my_rate.replace(",", ".")) : null,
+      partner_label: f.partner_label.trim().slice(0, 20) || "Wife",
     }).eq("id", p.id);
     setBusy(false);
     if (error) return s.toast(errMsg(error));
@@ -30,9 +32,15 @@ export default function Settings() {
           <label>Save each month (% of income)<input inputMode="numeric" value={f.saving_pct} onChange={e => up("saving_pct", e.target.value)} /></label>
           <label>Emergency fund (months)<input inputMode="numeric" value={f.emergency_months} onChange={e => up("emergency_months", e.target.value)} /></label>
         </div>
-        <label>Free cash right now (€) — used for "Can I afford it?"<input inputMode="decimal" value={f.cash_now} onChange={e => up("cash_now", e.target.value)} /></label>
+        <label>Free cash right now (€) — used for "Can I afford it?" and trips<input inputMode="decimal" value={f.cash_now} onChange={e => up("cash_now", e.target.value)} /></label>
+        <div className="grid2">
+          <label>My transfer rate (Rs per 1 €)<input inputMode="decimal" value={f.my_rate} onChange={e => up("my_rate", e.target.value)} placeholder={`market ≈ ${s.rate.toFixed(1)}`} /></label>
+          <label>Partner categories label<input value={f.partner_label} onChange={e => up("partner_label", e.target.value)} maxLength={20} /></label>
+        </div>
+        <p className="muted small">My rate = what you actually get (e.g. TapTapSend). Used by default for new PKR entries and for planning; each entry can still use the market rate, a custom rate, or the € + Rs amounts.</p>
         <button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </form>
+      <CategoriesCard />
       <HouseholdCard />
       <PushCard />
       <section className="card">
@@ -46,6 +54,65 @@ export default function Settings() {
       </section>
       <p className="muted small center-text">kharcha v{__APP_VERSION__}</p>
     </>
+  );
+}
+
+function CategoriesCard() {
+  const s = useStore();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const cats = catList("expense", s.profile, s.categories);
+  const row = (n: string) => s.categories.find(c => c.kind === "expense" && c.name === n);
+  async function setBudget(n: string, v: string) {
+    const val = v.trim() === "" ? null : Math.max(0, Number(v.replace(",", ".")) || 0);
+    const r = row(n);
+    if (!r && val == null) return;
+    const { error } = r
+      ? await supabase.from("categories").update({ monthly_budget: val }).eq("id", r.id)
+      : await supabase.from("categories").insert({ kind: "expense", name: n, custom: false, monthly_budget: val });
+    if (error) return s.toast(errMsg(error));
+    await s.reload(); s.toast(val == null ? `Budget removed for ${n}` : `Budget for ${n}: ${fmt(val, "EUR", 0)}/month`);
+  }
+  async function add(kind: "expense" | "income") {
+    const n = name.trim(); if (!n) return;
+    setBusy(true);
+    const { error } = await supabase.from("categories").insert({ kind, name: n, custom: true });
+    setBusy(false);
+    if (error) return s.toast(/duplicate/i.test(error.message) ? "That category already exists" : errMsg(error));
+    setName(""); await s.reload(); s.toast(`Added ${n}`);
+  }
+  async function remove(id: string, n: string) {
+    const used = s.tx.filter(t => t.category === n).length;
+    if (!confirmRemove(n, used)) return;
+    const { error } = await supabase.from("categories").delete().eq("id", id);
+    if (error) return s.toast(errMsg(error));
+    await s.reload(); s.toast(`Removed ${n}${used ? " (old entries keep it)" : ""}`);
+  }
+  const [armed, setArmed] = useState<string | null>(null);
+  function confirmRemove(n: string, _used: number) { if (armed === n) return true; setArmed(n); setTimeout(() => setArmed(null), 3000); return false; }
+  return (
+    <section className="card">
+      <div className="row between"><h3>Categories & budgets</h3><button className="link" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</button></div>
+      <p className="muted small">Add your own categories, and give any category a monthly budget — great for things that happen a random number of times (gifts, food, flowers). Home shows how much and how many times.</p>
+      {open && <>
+        <div className="row gap"><input value={name} onChange={e => setName(e.target.value)} placeholder="New category, e.g. Wife · Perfume" maxLength={40} />
+          <button className="btn primary" onClick={() => add("expense")} disabled={busy || !name.trim()}>Add</button>
+          <button className="btn" onClick={() => add("income")} disabled={busy || !name.trim()} title="Add as income category">+ Income</button></div>
+        <div className="cat-table">
+          {cats.map(n => { const r = row(n); return (
+            <div key={n} className="cat-row">
+              <span className="grow">{n}</span>
+              <input className="budget" inputMode="decimal" defaultValue={r?.monthly_budget ?? ""} placeholder="€ / month" aria-label={`Monthly budget for ${n}`}
+                onBlur={e => { if ((e.target.value || null) !== (r?.monthly_budget != null ? String(r.monthly_budget) : null)) setBudget(n, e.target.value); }} />
+              {r?.custom ? <button className={"icon-btn" + (armed === n ? " danger-bg" : "")} aria-label={`Remove ${n}`} title={armed === n ? "Tap again to remove" : "Remove"} onClick={() => remove(r.id, n)}>✕</button> : <span className="icon-spacer" />}
+            </div>); })}
+          {s.categories.filter(c => c.kind === "income" && c.custom).map(c => (
+            <div key={c.id} className="cat-row"><span className="grow">{c.name} <span className="muted small">(income)</span></span><span className="icon-spacer" /><button className={"icon-btn" + (armed === c.name ? " danger-bg" : "")} onClick={() => remove(c.id, c.name)} aria-label={`Remove ${c.name}`}>✕</button></div>
+          ))}
+        </div>
+      </>}
+    </section>
   );
 }
 

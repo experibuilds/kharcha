@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useStore } from "./App";
-import { afford, insights } from "./calc";
+import { afford, freeCash, insights } from "./calc";
+import Reports from "./Reports";
 import { type Cur, addMonths, errMsg, fmt, monthLabel, supabase, toEur, today } from "./lib";
 
 export default function Insights() {
@@ -18,14 +19,17 @@ export default function Insights() {
             <tr><td>− Monthly bills</td><td>{fmt(b.fixed, "EUR", 0)}</td></tr>
             <tr><td>− Rare-cost set-aside</td><td>{fmt(b.rareSetAside, "EUR", 0)}</td></tr>
             <tr><td>− Committees</td><td>{fmt(b.committee, "EUR", 0)}</td></tr>
-            <tr><td>− Saving ({b.plannedSaving > b.income * s.profile.saving_pct / 100 + 0.5 ? "goals need" : `${s.profile.saving_pct}%`})</td><td>{fmt(b.plannedSaving, "EUR", 0)}</td></tr>
+            <tr><td>− Saving ({b.baseSaving > b.income * s.profile.saving_pct / 100 + 0.5 ? "goals need" : `${s.profile.saving_pct}%`})</td><td>{fmt(b.plannedSaving, "EUR", 0)}</td></tr>
+            {b.savingCut > 0 && <tr><td>− Saving moved to trip</td><td>{fmt(b.savingCut, "EUR", 0)}</td></tr>}
             <tr className="total"><td>= Safe to spend</td><td className={b.safeMonth < 0 ? "err" : ""}>{fmt(b.safeMonth, "EUR", 0)}</td></tr>
+            {b.tripFromMonth > 0 && <tr><td>− Trip budget ({b.monthTrips.map(t => t.name).join(", ")})</td><td>{fmt(b.tripFromMonth, "EUR", 0)}</td></tr>}
+            {b.tripOverspend > 0 && <tr><td className="err">− Trip overspend</td><td className="err">{fmt(b.tripOverspend, "EUR", 0)}</td></tr>}
             <tr><td>Spent so far (day-to-day)</td><td>{fmt(b.spentVariable, "EUR", 0)}</td></tr>
             <tr className="total"><td>Left</td><td className={b.left < 0 ? "err" : "ok"}>{fmt(b.left, "EUR", 0)}</td></tr>
           </tbody>
         </table>
         {savingRate !== null && <p className="muted small">Actual saving rate this month so far: <b>{Math.round(savingRate * 100)}%</b> of income received.</p>}
-        <p className="muted small">PKR amounts converted at today's rate: 1 € = Rs {s.rate.toFixed(1)}</p>
+        <p className="muted small">Planned PKR amounts use {s.profile.my_rate ? `your rate 1 € = Rs ${s.profile.my_rate}` : `today's market rate 1 € = Rs ${s.rate.toFixed(1)}`}. Logged entries keep the rate they were saved with.</p>
       </section>
 
       <Afford />
@@ -46,6 +50,7 @@ export default function Insights() {
           tips.map((t, i) => <div key={i} className="card tip"><b>{t.title}</b><p className="small">{t.detail}</p>{t.save ? <p className="small ok">Possible saving ≈ {fmt(t.save, "EUR", 0)}/month</p> : null}</div>)}
       </section>
 
+      <Reports />
       <AskAI />
     </>
   );
@@ -72,7 +77,7 @@ function Afford() {
         <div className={"verdict " + res.verdict}>
           <b>{res.verdict === "yes" ? "✓ Yes" : res.verdict === "tight" ? "⚠ Tight" : "✕ Not yet"}</b>
           <p className="small">{res.detail}</p>
-          <p className="muted small">Free money by then (after bills, committees, usual spending and savings): {fmt(res.available, "EUR", 0)}. Includes "cash now" from Settings ({fmt(s.profile.cash_now, "EUR", 0)}).</p>
+          <p className="muted small">Free money by then (after bills, committees, usual spending and savings): {fmt(res.available, "EUR", 0)}. Includes free cash from Settings not already promised to a trip ({fmt(freeCash(s), "EUR", 0)}).</p>
         </div>
       )}
     </section>

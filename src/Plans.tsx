@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { useStore } from "./App";
-import { committeeInfo, goalsInfo } from "./calc";
+import { committeeInfo, goalsInfo, isOneTime, monthlyShare } from "./calc";
+import Trips from "./Trips";
 import {
-  type Committee, type Cur, type Goal, type Kind, type Recurring, EXPENSE_CATS, INCOME_CATS, addMonths, dateLabel,
+  type Committee, type Cur, type Goal, type Kind, type Recurring, addMonths, catList, dateLabel,
   errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, supabase, toEur, today,
 } from "./lib";
 
-type Seg = "bills" | "committees" | "goals";
+type Seg = "bills" | "committees" | "goals" | "trips";
 
 export default function Plans() {
   const [seg, setSeg] = useState<Seg>(() => (localStorage.getItem("plansSeg") as Seg) || "bills");
@@ -16,12 +17,14 @@ export default function Plans() {
       <header className="top"><h1>Plans</h1></header>
       <div className="seg wide">
         <button className={seg === "bills" ? "on" : ""} onClick={() => set("bills")}>Bills</button>
-        <button className={seg === "committees" ? "on" : ""} onClick={() => set("committees")}>Committees</button>
+        <button className={seg === "committees" ? "on" : ""} onClick={() => set("committees")}>Committee</button>
         <button className={seg === "goals" ? "on" : ""} onClick={() => set("goals")}>Savings</button>
+        <button className={seg === "trips" ? "on" : ""} onClick={() => set("trips")}>Trips</button>
       </div>
       {seg === "bills" && <Bills />}
       {seg === "committees" && <Committees />}
       {seg === "goals" && <Goals />}
+      {seg === "trips" && <Trips />}
     </>
   );
 }
@@ -44,29 +47,32 @@ function Bills() {
   const groups: { title: string; hint: string; items: Recurring[] }[] = [
     { title: "Income", hint: "Salary and other regular money in", items: s.recurring.filter(r => r.kind === "income") },
     { title: "Every month", hint: "Rent, phone, gym, subscriptions…", items: s.recurring.filter(r => r.kind === "expense" && r.every_months === 1) },
-    { title: "Rare costs", hint: "Yearly insurance, car service… spread into a monthly set-aside", items: s.recurring.filter(r => r.kind === "expense" && r.every_months > 1) },
+    { title: "Rare & one-time costs", hint: "Yearly insurance, car service, a one-time purchase… spread into a monthly set-aside", items: s.recurring.filter(r => r.kind === "expense" && r.every_months !== 1) },
   ];
+  const partner = s.profile.partner_label || "Wife";
+  const hasPartnerBills = s.recurring.some(r => r.category.startsWith(partner + " · "));
   return (
     <>
       {groups.map(g => (
         <section key={g.title}>
           <div className="row between">
             <h3>{g.title}</h3>
-            <button className="link" onClick={() => setEdit({ kind: g.title === "Income" ? "income" : "expense", every_months: g.title === "Rare costs" ? 12 : 1 })}>+ Add</button>
+            <button className="link" onClick={() => setEdit({ kind: g.title === "Income" ? "income" : "expense", every_months: g.title.startsWith("Rare") ? 12 : 1 })}>+ Add</button>
           </div>
+          {g.title === "Every month" && !hasPartnerBills && <PartnerSetup />}
           {g.items.length === 0 ? <p className="muted card small">{g.hint}</p> : (
             <div className="card list">
               {g.items.map(r => {
-                const eur = toEur(r.amount, r.currency, s.rate);
+                const eur = toEur(r.amount, r.currency, s.profile.my_rate || s.rate);
                 return (
                   <button key={r.id} className={"tx" + (r.active ? "" : " faded")} onClick={() => setEdit(r)}>
                     <span className="grow">
                       <b>{r.name}{r.household_id ? " · shared" : ""}</b>
-                      <small className="muted">{r.category} · next {dateLabel(r.next_due)}{r.every_months > 1 ? ` · every ${r.every_months} months` : ""}{r.active ? "" : " · paused"}</small>
+                      <small className="muted">{r.category} · {isOneTime(r) ? "one-time, due" : "next"} {dateLabel(r.next_due)}{r.every_months > 1 ? ` · every ${r.every_months} months` : ""}{r.active ? "" : isOneTime(r) ? " · paid" : " · paused"}</small>
                     </span>
                     <span className="amt">
                       {fmt(r.amount, r.currency)}
-                      {r.every_months > 1 ? <small className="muted">{fmt(eur / r.every_months, "EUR", 0)}/mo set aside</small> : r.currency === "PKR" ? <small className="muted">{fmt(eur, "EUR", 0)}</small> : null}
+                      {r.every_months !== 1 && r.active ? <small className="muted">{fmt(monthlyShare(r, s), "EUR", 0)}/mo set aside</small> : r.currency === "PKR" ? <small className="muted">{fmt(eur, "EUR", 0)}</small> : null}
                     </span>
                   </button>
                 );
@@ -90,7 +96,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
   });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [armed, setArmed] = useState(false);
   const up = (k: keyof typeof f, v: unknown) => setF({ ...f, [k]: v });
-  const cats = f.kind === "income" ? INCOME_CATS : EXPENSE_CATS;
+  const cats = catList(f.kind, s.profile, s.categories);
   const h = s.households[0];
 
   async function save() {
@@ -118,18 +124,20 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
           <label>Amount<input inputMode="decimal" value={f.amount} onChange={e => up("amount", e.target.value)} placeholder="0" /></label>
           <label>Currency<select value={f.currency} onChange={e => up("currency", e.target.value)}><option>EUR</option><option>PKR</option></select></label>
           <label>How often<select value={f.every_months} onChange={e => up("every_months", Number(e.target.value))}>
+            {f.kind === "expense" && <option value={0}>One time only</option>}
             <option value={1}>Every month</option><option value={2}>Every 2 months</option><option value={3}>Every 3 months</option>
             <option value={6}>Every 6 months</option><option value={12}>Every year</option><option value={24}>Every 2 years</option>
           </select></label>
-          <label>{f.kind === "income" ? "Next payday" : "Next due"}<input type="date" value={f.next_due} onChange={e => up("next_due", e.target.value || today())} /></label>
+          <label>{f.kind === "income" ? "Next payday" : f.every_months === 0 ? "Due on" : "Next due"}<input type="date" value={f.next_due} onChange={e => up("next_due", e.target.value || today())} /></label>
           <label>Category<select value={f.category} onChange={e => up("category", e.target.value)}>{cats.map(c => <option key={c}>{c}</option>)}</select></label>
           <label>Remind me<select value={f.remind_days} onChange={e => up("remind_days", Number(e.target.value))}>
             {[0, 1, 3, 7, 14, 30].map(d => <option key={d} value={d}>{d === 0 ? "On the day" : `${d} day${d > 1 ? "s" : ""} before`}</option>)}
           </select></label>
         </div>
-        {f.every_months > 1 && amt > 0 && <p className="note">Set aside <b>{fmt(toEur(amt, f.currency, s.rate) / f.every_months, "EUR")}</b> every month so it's ready when due.</p>}
+        {f.every_months > 1 && amt > 0 && <p className="note">Set aside <b>{fmt(toEur(amt, f.currency, s.profile.my_rate || s.rate) / f.every_months, "EUR")}</b> every month so it's ready when due.</p>}
+        {f.every_months === 0 && amt > 0 && (() => { const m = Math.max(1, monthsBetween(today(), f.next_due) + 1); return <p className="note">One-time: set aside <b>{fmt(toEur(amt, f.currency, s.profile.my_rate || s.rate) / m, "EUR")}</b>/month for {m} month{m > 1 ? "s" : ""}. Mark it paid on Home when it's done.</p>; })()}
         {h && <label className="toggle"><input type="checkbox" checked={f.shared} onChange={e => up("shared", e.target.checked)} /><span>Shared household</span></label>}
-        {r.id && <label className="toggle"><input type="checkbox" checked={f.active} onChange={e => up("active", e.target.checked)} /><span>Active</span></label>}
+        {r.id && <label className="toggle"><input type="checkbox" checked={f.active} onChange={e => up("active", e.target.checked)} /><span>{f.every_months === 0 ? "Still to pay" : "Active"}</span></label>}
         {err && <p className="err">{err}</p>}
         <div className="row gap">
           {r.id && <button type="button" className={"btn" + (armed ? " danger" : "")} onClick={del} disabled={busy}>{armed ? "Tap again" : "Delete"}</button>}
@@ -137,6 +145,42 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
         </div>
       </form>
     </Modal>
+  );
+}
+
+function PartnerSetup() {
+  const s = useStore();
+  const p = s.profile.partner_label || "Wife";
+  const [pocket, setPocket] = useState(""); const [mobile, setMobile] = useState(""); const [cur, setCur] = useState<Cur>("PKR");
+  const [treats, setTreats] = useState(""); const [busy, setBusy] = useState(false); const [hide, setHide] = useState(localStorage.getItem("hidePartnerSetup") === "1");
+  if (hide) return null;
+  async function save() {
+    setBusy(true);
+    const due = addMonths(firstOfMonth(today()), 1); // 1st of next month; this month's can be logged with +
+    const rows = [[`${p} · Pocket money`, pocket], [`${p} · Mobile package`, mobile]].filter(([, a]) => parseFloat(a) > 0)
+      .map(([cat, a]) => ({ kind: "expense", name: cat.replace(" · ", " – "), amount: parseFloat(a.replace(",", ".")), currency: cur, category: cat, every_months: 1, next_due: due, remind_days: 3 }));
+    const ops: PromiseLike<{ error: { message: string } | null }>[] = [];
+    if (rows.length) ops.push(supabase.from("recurring").insert(rows));
+    const t = parseFloat(treats.replace(",", "."));
+    if (t > 0) ops.push(supabase.from("categories").upsert({ kind: "expense", name: `${p} · Gift`, custom: false, monthly_budget: t, user_id: s.session.user.id }, { onConflict: "user_id,kind,name" }));
+    const res = await Promise.all(ops);
+    const e = res.find(r => r.error);
+    if (e?.error) { s.toast(errMsg(e.error)); setBusy(false); return; }
+    await s.reload(); s.toast(`${p} essentials added`);
+  }
+  return (
+    <div className="card partner">
+      <div className="row between"><b>💐 {p} essentials</b><button className="link" onClick={() => { localStorage.setItem("hidePartnerSetup", "1"); setHide(true); }}>Hide</button></div>
+      <p className="muted small">Fixed every month, plus a monthly budget for the random ones (gifts, food, flowers…) — they can happen 2× or 5× a month, the app counts each and tracks the total against the budget.</p>
+      <div className="grid2">
+        <label>Pocket money / month<input inputMode="decimal" value={pocket} onChange={e => setPocket(e.target.value)} placeholder="0" /></label>
+        <label>Mobile package / month<input inputMode="decimal" value={mobile} onChange={e => setMobile(e.target.value)} placeholder="0" /></label>
+        <label>Currency<select value={cur} onChange={e => setCur(e.target.value as Cur)}><option>PKR</option><option>EUR</option></select></label>
+        <label>Gifts & treats budget (€/month)<input inputMode="decimal" value={treats} onChange={e => setTreats(e.target.value)} placeholder="e.g. 80" /></label>
+      </div>
+      <p className="muted small">More budgets (food, flowers…) in Settings → Categories & budgets.</p>
+      <button className="btn primary" onClick={save} disabled={busy || !(parseFloat(pocket) > 0 || parseFloat(mobile) > 0 || parseFloat(treats) > 0)}>{busy ? "Adding…" : "Add"}</button>
+    </div>
   );
 }
 
@@ -235,6 +279,7 @@ function CommitteeForm({ c, onClose }: { c: Partial<Committee>; onClose: () => v
           <option value="">— nothing —</option>{s.goals.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select></label>
         {!c.id && started && <label className="toggle"><input type="checkbox" checked={f.paidBefore} onChange={e => up("paidBefore", e.target.checked)} /><span>I've paid every month so far</span></label>}
+        {c.id && <PaymentsGrid c={c as Committee} />}
         {amount > 0 && members > 1 && <p className="note">Pot: <b>{fmt(amount * members, f.currency)}</b> ≈ {fmt(toEur(amount * members, f.currency, s.rate), "EUR", 0)} · runs until {end && monthLabel(end, true)}</p>}
         {err && <p className="err">{err}</p>}
         <div className="row gap">
@@ -243,6 +288,34 @@ function CommitteeForm({ c, onClose }: { c: Partial<Committee>; onClose: () => v
         </div>
       </form>
     </Modal>
+  );
+}
+
+function PaymentsGrid({ c }: { c: Committee }) {
+  const s = useStore();
+  const [busy, setBusy] = useState(false);
+  const paid = new Set(s.payments.filter(p => p.committee_id === c.id).map(p => p.month.slice(0, 7)));
+  async function toggle(m: string) {
+    if (busy || m.slice(0, 7) > today().slice(0, 7)) return;
+    setBusy(true);
+    const { error } = paid.has(m.slice(0, 7))
+      ? await supabase.from("committee_payments").delete().eq("committee_id", c.id).eq("month", m)
+      : await supabase.from("committee_payments").insert({ committee_id: c.id, month: m });
+    if (error) s.toast(errMsg(error));
+    await s.reload(); setBusy(false);
+  }
+  return (
+    <div>
+      <p className="small">Payments — tap a month to mark paid / unpaid:</p>
+      <div className="month-grid">
+        {Array.from({ length: c.members }, (_, k) => {
+          const m = addMonths(c.start_month, k);
+          const future = m.slice(0, 7) > today().slice(0, 7);
+          return <button type="button" key={m} disabled={future || busy} onClick={() => toggle(m)}
+            className={"mchip" + (paid.has(m.slice(0, 7)) ? " on" : "") + (m.slice(0, 7) === c.payout_month.slice(0, 7) ? " payout" : "")}>{monthLabel(m)}</button>;
+        })}
+      </div>
+    </div>
   );
 }
 

@@ -8,13 +8,13 @@ export const supabase = createClient(
 export type Cur = "EUR" | "PKR";
 export type Kind = "expense" | "income";
 
-export interface Profile { id: string; display_name: string | null; saving_pct: number; emergency_months: number; cash_now: number }
+export interface Profile { id: string; display_name: string | null; saving_pct: number; emergency_months: number; cash_now: number; my_rate: number | null; partner_label: string }
 export interface Household { id: string; name: string; invite_code: string; created_by: string }
 export interface Member { household_id: string; user_id: string; display_name: string | null }
 export interface Tx {
   id: string; user_id: string; household_id: string | null; kind: Kind; amount: number; currency: Cur;
   pkr_per_eur: number; amount_eur: number; category: string; merchant: string | null; note: string | null;
-  spent_on: string; recurring_id: string | null;
+  spent_on: string; recurring_id: string | null; trip_id: string | null;
 }
 export interface Recurring {
   id: string; user_id: string; household_id: string | null; kind: Kind; name: string; amount: number; currency: Cur;
@@ -29,12 +29,28 @@ export interface Committee {
   member_names: string | null; start_month: string; payout_month: string; due_day: number; goal_id: string | null;
 }
 export interface Payment { committee_id: string; month: string }
+export interface Category { id: string; user_id: string; household_id: string | null; kind: Kind; name: string; custom: boolean; monthly_budget: number | null }
+export interface PlanLine { label: string; amount: number; currency: Cur }
+export interface Trip {
+  id: string; user_id: string; household_id: string | null; name: string; start_date: string; end_date: string;
+  plan: PlanLine[]; from_month_eur: number; from_saving_eur: number; from_cash_eur: number;
+}
 
 export const EXPENSE_CATS = [
   "Groceries", "Rent", "Utilities", "Transport", "Eating out", "Shopping", "Subscriptions", "Health",
   "Insurance", "Family / home", "Education", "Travel", "Entertainment", "Gifts", "Other",
 ];
 export const INCOME_CATS = ["Salary", "Freelance", "Gift", "Other income"];
+export const PARTNER_SUBS = ["Pocket money", "Mobile package", "Gift", "Food", "Flowers", "Shopping", "Other"];
+export const partnerCats = (label: string) => PARTNER_SUBS.map(x => `${label || "Wife"} · ${x}`);
+export const isPartnerCat = (c: string, label: string) => c.startsWith(`${label || "Wife"} · `);
+
+// All category names for a kind: partner group + defaults + custom ones (no duplicates).
+export function catList(kind: Kind, profile: Profile, custom: Category[]) {
+  const base = kind === "expense" ? [...partnerCats(profile.partner_label), ...EXPENSE_CATS] : INCOME_CATS;
+  const extra = custom.filter(c => c.kind === kind && c.custom).map(c => c.name);
+  return [...new Set([...base, ...extra])];
+}
 
 // ---------- dates ----------
 export const today = () => iso(new Date());
@@ -57,6 +73,7 @@ export function daysUntil(s: string) { return Math.round((parse(s).getTime() - p
 export function monthLabel(s: string, long = false) {
   return parse(s).toLocaleDateString("en-GB", { month: long ? "long" : "short", year: long ? "numeric" : "2-digit" });
 }
+export const lastOfMonth = (s: string) => iso(new Date(parse(s).getFullYear(), parse(s).getMonth() + 1, 0));
 export function dateLabel(s: string) { return parse(s).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); }
 
 // ---------- money ----------
