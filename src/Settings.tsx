@@ -41,6 +41,7 @@ export default function Settings() {
         <div className="row gap wrap">
           <button className="btn" onClick={() => exportCsv(s.tx)}>Export CSV</button>
           <button className="btn" onClick={() => supabase.auth.signOut()}>Sign out</button>
+          <a className="btn" href="/privacy">Privacy</a>
         </div>
       </section>
       <p className="muted small center-text">kharcha v{__APP_VERSION__}</p>

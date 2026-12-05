@@ -52,7 +52,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
 .form { display: flex; flex-direction: column; gap: 10px; }
 .form .grid2 { margin: 0; }
 
-.btn { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 16px; font-weight: 600; }
+.btn { text-decoration: none; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 16px; font-weight: 600; }
 .btn.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 .btn.danger { background: var(--err); color: #fff; border-color: var(--err); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }

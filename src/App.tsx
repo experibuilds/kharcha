@@ -52,6 +52,7 @@ function Login() {
       </button>
       {!configured && <p className="err">App is not connected to its database yet.</p>}
       {err && <p className="err">{err}</p>}
+      <p className="muted small" style={{ marginTop: 24 }}>Your data stays in the EU and is never sold. <a href="/privacy">Privacy</a></p>
     </div>
   );
 }
