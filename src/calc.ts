@@ -1,0 +1,171 @@
+import {
+  type Committee, type Goal, type Payment, type Profile, type Recurring, type Tx,
+  addMonths, firstOfMonth, monthKey, monthsBetween, parse, toEur, today,
+} from "./lib";
+
+export interface Data {
+  profile: Profile; tx: Tx[]; recurring: Recurring[]; goals: Goal[]; committees: Committee[]; payments: Payment[];
+  rate: number; // PKR per EUR today
+}
+
+const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+const recEur = (r: Recurring, rate: number) => toEur(r.amount, r.currency, rate);
+
+// ---------- committees ----------
+export function committeeInfo(c: Committee, payments: Payment[], rate: number) {
+  const end = addMonths(c.start_month, c.members - 1);
+  const now = firstOfMonth(today());
+  const round = monthsBetween(c.start_month, now) + 1; // 1-based; <1 not started, >members finished
+  const active = round >= 1 && round <= c.members;
+  const paidMonths = new Set(payments.filter(p => p.committee_id === c.id).map(p => monthKey(p.month)));
+  const paidThisMonth = paidMonths.has(monthKey(now));
+  const pot = c.monthly_amount * c.members;
+  const monthsToPayout = monthsBetween(now, c.payout_month);
+  return {
+    end, round, active, paidThisMonth, paidCount: paidMonths.size, pot,
+    potEur: toEur(pot, c.currency, rate), monthlyEur: toEur(c.monthly_amount, c.currency, rate),
+    monthsToPayout, received: monthsToPayout < 0, dueDate: `${now.slice(0, 7)}-${String(c.due_day).padStart(2, "0")}`,
+    finished: round > c.members,
+  };
+}
+
+// ---------- monthly budget ----------
+export function budget(d: Data) {
+  const { tx, recurring, committees, payments, rate, profile } = d;
+  const active = recurring.filter(r => r.active);
+  const recIncome = sum(active.filter(r => r.kind === "income").map(r => recEur(r, rate) / r.every_months));
+  const fixed = sum(active.filter(r => r.kind === "expense" && r.every_months === 1).map(r => recEur(r, rate)));
+  const rareSetAside = sum(active.filter(r => r.kind === "expense" && r.every_months > 1).map(r => recEur(r, rate) / r.every_months));
+  const committee = sum(committees.map(c => committeeInfo(c, payments, rate)).filter(i => i.active).map(i => i.monthlyEur));
+
+  const thisM = monthKey(today());
+  const prev3 = [1, 2, 3].map(i => monthKey(addMonths(today(), -i)));
+  const incomeTx = (m: string) => sum(tx.filter(t => t.kind === "income" && monthKey(t.spent_on) === m).map(t => t.amount_eur));
+  const variableTx = (m: string) => sum(tx.filter(t => t.kind === "expense" && !t.recurring_id && monthKey(t.spent_on) === m).map(t => t.amount_eur));
+  const histMonths = prev3.filter(m => tx.some(t => monthKey(t.spent_on) === m));
+  const avgIncomeTx = histMonths.length ? sum(histMonths.map(incomeTx)) / histMonths.length : 0;
+  const avgVariable = histMonths.length ? sum(histMonths.map(variableTx)) / histMonths.length : variableTx(thisM);
+
+  const income = Math.max(recIncome, avgIncomeTx, incomeTx(thisM));
+  const goalNeed = sum(goalsInfo(d).map(g => g.perMonth));
+  const plannedSaving = Math.max(income * profile.saving_pct / 100, goalNeed);
+  const committed = fixed + rareSetAside + committee;
+  const safeMonth = income - committed - plannedSaving;
+  const spentVariable = variableTx(thisM);
+  const left = safeMonth - spentVariable;
+  const now = parse(today());
+  const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
+  const spentThisMonth = sum(tx.filter(t => t.kind === "expense" && monthKey(t.spent_on) === thisM).map(t => t.amount_eur));
+  return {
+    income, recIncome, fixed, rareSetAside, committee, committed, goalNeed, plannedSaving, safeMonth,
+    spentVariable, left, perDay: left / daysLeft, daysLeft, avgVariable, spentThisMonth,
+    incomeThisMonth: incomeTx(thisM),
+  };
+}
+
+// ---------- goals ----------
+export function goalsInfo(d: Data) {
+  const { goals, committees, payments, rate, profile } = d;
+  return goals.map(g => {
+    let target = g.target_amount || 0;
+    if (g.kind === "emergency") target = emergencyTarget(d);
+    const linked = committees.filter(c => c.goal_id === g.id).map(c => ({ c, i: committeeInfo(c, payments, rate) }));
+    const incoming = sum(linked.filter(({ c, i }) => !i.received && (!g.target_date || c.payout_month <= g.target_date)).map(x => x.i.potEur));
+    const remaining = Math.max(0, target - g.saved_eur - incoming);
+    const months = g.target_date ? Math.max(1, monthsBetween(today(), g.target_date)) : g.kind === "emergency" ? 12 : 0;
+    const perMonth = months ? remaining / months : 0;
+    return { g, target, incoming, remaining, months, perMonth, pct: target ? Math.min(1, (g.saved_eur + incoming) / target) : 0, linked };
+  }).map(x => ({ ...x, profileMonths: profile.emergency_months }));
+}
+
+export function emergencyTarget(d: Data) {
+  const b = budgetNoGoals(d);
+  return d.profile.emergency_months * (b.fixed + b.rareSetAside + b.avgVariable);
+}
+function budgetNoGoals(d: Data) {
+  const { recurring, tx, rate } = d;
+  const active = recurring.filter(r => r.active && r.kind === "expense");
+  const fixed = sum(active.filter(r => r.every_months === 1).map(r => recEur(r, rate)));
+  const rareSetAside = sum(active.filter(r => r.every_months > 1).map(r => recEur(r, rate) / r.every_months));
+  const months = [1, 2, 3].map(i => monthKey(addMonths(today(), -i))).filter(m => tx.some(t => monthKey(t.spent_on) === m));
+  const v = (m: string) => sum(tx.filter(t => t.kind === "expense" && !t.recurring_id && monthKey(t.spent_on) === m).map(t => t.amount_eur));
+  const avgVariable = months.length ? sum(months.map(v)) / months.length : v(monthKey(today()));
+  return { fixed, rareSetAside, avgVariable };
+}
+
+// ---------- "Can I afford X?" ----------
+export function afford(d: Data, priceEur: number, by: string) {
+  const b = budget(d);
+  const months = Math.max(0, monthsBetween(today(), by));
+  const surplus = b.income - b.committed - b.avgVariable;          // what's free each month before saving
+  const thisMonthFree = Math.max(0, b.left);                         // what's left of this month's safe budget
+  const afterSaving = d.profile.cash_now + thisMonthFree + Math.max(0, surplus - b.plannedSaving) * months;
+  const withSavingsCut = afterSaving + b.plannedSaving * months;
+  let verdict: "yes" | "tight" | "no"; let detail: string;
+  if (priceEur <= afterSaving * 0.8) {
+    verdict = "yes"; detail = "Fits without touching your savings plan.";
+  } else if (priceEur <= afterSaving) {
+    verdict = "tight"; detail = "Fits, but leaves almost no buffer by then.";
+  } else if (priceEur <= withSavingsCut) {
+    const delay = b.plannedSaving > 0 ? Math.ceil((priceEur - afterSaving) / b.plannedSaving) : 0;
+    verdict = "tight"; detail = `Only by cutting savings — delays your goals by about ${delay} month${delay === 1 ? "" : "s"}.`;
+  } else {
+    const free = surplus - b.plannedSaving;
+    const need = priceEur - afterSaving;
+    detail = free > 0 ? `Short by ${Math.round(need)} €. At your current pace you could afford it in ~${Math.ceil(need / free)} more month(s).`
+      : `Short by ${Math.round(need)} €, and nothing is left over each month after commitments and savings.`;
+    verdict = "no";
+  }
+  return { verdict, detail, available: afterSaving, months, surplus, b };
+}
+
+// ---------- insights: where can I save ----------
+export function insights(d: Data) {
+  const { tx, recurring, rate } = d;
+  const thisM = monthKey(today());
+  const months6 = [5, 4, 3, 2, 1, 0].map(i => monthKey(addMonths(firstOfMonth(today()), -i)));
+  const exp = tx.filter(t => t.kind === "expense");
+  const trend = months6.map(m => ({ m, total: sum(exp.filter(t => monthKey(t.spent_on) === m).map(t => t.amount_eur)) }));
+
+  const byCat = (m: string) => {
+    const o: Record<string, number> = {};
+    for (const t of exp) if (monthKey(t.spent_on) === m) o[t.category] = (o[t.category] || 0) + t.amount_eur;
+    return o;
+  };
+  const cur = byCat(thisM);
+  const prev = [1, 2, 3].map(i => byCat(months6[5 - i]));
+  const prevMonthsWithData = prev.filter(p => Object.keys(p).length).length || 1;
+  const cats = [...new Set([...Object.keys(cur), ...prev.flatMap(Object.keys)])];
+  const rows = cats.map(c => {
+    const avg = sum(prev.map(p => p[c] || 0)) / prevMonthsWithData;
+    return { cat: c, now: cur[c] || 0, avg };
+  }).sort((a, b) => b.now - a.now || b.avg - a.avg);
+
+  const b = budget(d);
+  const tips: { title: string; detail: string; save?: number }[] = [];
+  // projected month-end vs average
+  const now = parse(today()); const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const progress = now.getDate() / dim;
+  for (const r of rows) {
+    if (r.avg > 20 && r.now > r.avg * 1.2 && r.now - r.avg > 15)
+      tips.push({ title: `${r.cat} is up`, detail: `${Math.round(r.now)} € this month vs ${Math.round(r.avg)} € average — ${Math.round((r.now / r.avg - 1) * 100)}% higher.`, save: r.now - r.avg });
+    else if (progress >= 0.33 && progress < 0.9 && r.avg > 30 && r.now / progress > r.avg * 1.25 && r.now > 20)
+      tips.push({ title: `${r.cat} is on pace to overshoot`, detail: `At this pace you'll spend ~${Math.round(r.now / progress)} € (avg ${Math.round(r.avg)} €).` });
+  }
+  const subs = recurring.filter(r => r.active && r.kind === "expense" && r.category === "Subscriptions");
+  if (subs.length) {
+    const total = sum(subs.map(r => toEur(r.amount, r.currency, rate) / r.every_months));
+    tips.push({ title: `${subs.length} subscription${subs.length > 1 ? "s" : ""}: ${Math.round(total)} €/month`, detail: "Cancel any you haven't used in the last month: " + subs.map(s => s.name).join(", ") + "." });
+  }
+  const eatOut = (cur["Eating out"] || 0), groceries = cur["Groceries"] || 0;
+  if (eatOut > 60 && eatOut > groceries * 0.6)
+    tips.push({ title: "Eating out vs groceries", detail: `Eating out (${Math.round(eatOut)} €) is ${Math.round(eatOut / Math.max(groceries, 1) * 100)}% of groceries. Cooking 2 more meals a week typically saves 40–80 €/month.`, save: eatOut * 0.3 });
+  if (b.income > 0 && b.committee / b.income > 0.25)
+    tips.push({ title: "Committees are a big share", detail: `Committees take ${Math.round(b.committee / b.income * 100)}% of income. Avoid joining another until one finishes.` });
+  if (b.income > 0 && b.fixed / b.income > 0.5)
+    tips.push({ title: "Fixed costs above 50% of income", detail: `Monthly bills are ${Math.round(b.fixed / b.income * 100)}% of income — rent, insurance and contracts are where the big savings are.` });
+  if (b.income > 0 && b.safeMonth < 0)
+    tips.push({ title: "Plan doesn't add up", detail: `Commitments + savings exceed income by ${Math.round(-b.safeMonth)} €/month. Lower the saving %, stretch a goal date, or cut a bill.` });
+  const savingRate = b.incomeThisMonth > 0 ? (b.incomeThisMonth - b.spentThisMonth) / b.incomeThisMonth : null;
+  return { trend, rows, tips, savingRate, b };
+}

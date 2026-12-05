@@ -1,0 +1,6 @@
+{
+  "framework": "vite",
+  "crons": [{ "path": "/api/cron-reminders", "schedule": "17 7 * * *" }],
+  "rewrites": [{ "source": "/((?!api/|assets/|.*\\..*).*)", "destination": "/index.html" }],
+  "headers": [{ "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }]
+}
