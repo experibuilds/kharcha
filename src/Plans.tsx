@@ -15,7 +15,7 @@ export default function Plans() {
     <>
       <header className="top"><h1>Plans</h1></header>
       <div className="seg wide">
-        <button className={seg === "bills" ? "on" : ""} onClick={() => set("bills")}>Bills & income</button>
+        <button className={seg === "bills" ? "on" : ""} onClick={() => set("bills")}>Bills</button>
         <button className={seg === "committees" ? "on" : ""} onClick={() => set("committees")}>Committees</button>
         <button className={seg === "goals" ? "on" : ""} onClick={() => set("goals")}>Savings</button>
       </div>

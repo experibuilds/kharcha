@@ -127,7 +127,7 @@ function DueRow({ r }: { r: Recurring }) {
   }
   return (
     <div className="due">
-      <span className="grow"><b>{r.name}</b><small className={d < 0 ? "err" : "muted"}>{d < 0 ? `${-d} days overdue` : d === 0 ? "today" : `in ${d} days`} · {fmt(r.amount, r.currency)}</small></span>
+      <span className="grow"><b>{r.name}</b><small className={d < 0 ? "err" : "muted"}>{d < 0 ? `${-d} day${d === -1 ? "" : "s"} overdue` : d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`} · {fmt(r.amount, r.currency)}</small></span>
       <button className="btn small ghost" onClick={skip} disabled={busy}>Skip</button>
       <button className="btn small primary" onClick={paid} disabled={busy}>{r.kind === "income" ? "Received" : "Paid"}</button>
     </div>
@@ -146,7 +146,7 @@ function CommitteeDue({ id, name, amount, due, round }: { id: string; name: stri
   }
   return (
     <div className="due">
-      <span className="grow"><b>Committee · {name}</b><small className={d < 0 ? "err" : "muted"}>Round {round} · {amount} · {d < 0 ? `${-d} days late` : d === 0 ? "due today" : `due in ${d} days`}</small></span>
+      <span className="grow"><b>Committee · {name}</b><small className={d < 0 ? "err" : "muted"}>Round {round} · {amount} · {d < 0 ? `${-d} day${d === -1 ? "" : "s"} late` : d === 0 ? "due today" : d === 1 ? "due tomorrow" : `due in ${d} days`}</small></span>
       <button className="btn small primary" onClick={paid} disabled={busy}>Paid</button>
     </div>
   );

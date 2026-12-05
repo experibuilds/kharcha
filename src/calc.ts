@@ -112,7 +112,7 @@ export function afford(d: Data, priceEur: number, by: string) {
   } else {
     const free = surplus - b.plannedSaving;
     const need = priceEur - afterSaving;
-    detail = free > 0 ? `Short by ${Math.round(need)} €. At your current pace you could afford it in ~${Math.ceil(need / free)} more month(s).`
+    detail = free > 0 ? `Short by ${Math.round(need)} €. At your current pace you could afford it in ~${Math.ceil(need / free)} more month${Math.ceil(need / free) === 1 ? "" : "s"}.`
       : `Short by ${Math.round(need)} €, and nothing is left over each month after commitments and savings.`;
     verdict = "no";
   }
