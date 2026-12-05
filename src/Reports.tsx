@@ -121,7 +121,7 @@ function detailedMarkdown(st: Store, p: Period, includeNotes: boolean) {
     M.push("## 6. Expenses by week (week starting Monday)", table(["Week of", "EUR"], Object.entries(weeks).sort().map(([w, v]) => [w, e2(v)])), "");
   }
   M.push("## 7. Recurring commitments (current)", table(["Name", "Type", "Category", "Amount", "Currency", "Frequency", "Next due", "Monthly EUR equivalent", "Active"],
-    st.recurring.map(r => [r.name, r.kind, r.category, r.amount, r.currency, r.every_months === 0 ? "one-time" : r.every_months === 1 ? "monthly" : `every ${r.every_months} months`, r.next_due, e2(r.kind === "expense" ? monthlyShare(r, st) : r.amount / Math.max(1, r.every_months)), r.active]))), "";
+    st.recurring.map(r => [r.name, r.kind, r.category, r.amount, r.currency, r.every_months === 0 ? "one-time" : r.every_months === 1 ? "monthly" : `every ${r.every_months} months`, r.next_due, e2(r.kind === "expense" ? monthlyShare(r, st) : r.amount / Math.max(1, r.every_months)), r.active])), "");
   M.push("## 8. Committees (ROSCA)", table(["Name", "Monthly", "Currency", "Members", "Start", "End", "Payout month", "Pot", "Pot EUR", "Paid rounds", "Status"],
     st.committees.map(c => { const i = committeeInfo(c, st.payments, planRate(st)); return [c.name, c.monthly_amount, c.currency, c.members, c.start_month.slice(0, 7), i.end.slice(0, 7), c.payout_month.slice(0, 7), i.pot, e2(i.potEur), i.paidCount, i.finished ? "finished" : i.active ? `round ${i.round}` : "not started"]; })), "");
   M.push("## 9. Savings goals", table(["Goal", "Type", "Target EUR", "Saved EUR", "Committee payout counted EUR", "Target date", "Needed per month EUR"],
