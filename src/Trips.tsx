@@ -46,9 +46,9 @@ function TripForm({ t, onClose }: { t: Partial<Trip>; onClose: () => void }) {
   const [end, setEnd] = useState(t.end_date || addMonths(today(), 0));
   const [lines, setLines] = useState<{ label: string; amount: string; currency: Cur }[]>(
     (t.plan?.length ? t.plan : TEMPLATE).map(l => ({ label: l.label, amount: l.amount ? String(l.amount) : "", currency: l.currency })));
-  const [fm, setFm] = useState(t.id ? String(Math.round(t.from_month_eur || 0)) : "");
-  const [fs, setFs] = useState(t.id ? String(Math.round(t.from_saving_eur || 0)) : "");
-  const [fc, setFc] = useState(t.id ? String(Math.round(t.from_cash_eur || 0)) : "");
+  const [fm, setFm] = useState(t.id ? String(Math.round((t.from_month_eur || 0) * 100) / 100) : "");
+  const [fs, setFs] = useState(t.id ? String(Math.round((t.from_saving_eur || 0) * 100) / 100) : "");
+  const [fc, setFc] = useState(t.id ? String(Math.round((t.from_cash_eur || 0) * 100) / 100) : "");
   const [shared, setShared] = useState(!!t.household_id);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [armed, setArmed] = useState(false);
   const h = s.households[0];
@@ -66,7 +66,7 @@ function TripForm({ t, onClose }: { t: Partial<Trip>; onClose: () => void }) {
     const a = Math.min(need, cap.fromMonth); need -= a;
     const c = Math.min(need, cap.cash); need -= c;
     const b = Math.min(need, cap.saving * 0.5); need -= b;
-    setFm(String(Math.round(a))); setFc(String(Math.round(c))); setFs(String(Math.round(b)));
+    setFm(String(Math.round((a) * 100) / 100)); setFc(String(Math.round((c) * 100) / 100)); setFs(String(Math.round((b) * 100) / 100));
   }
 
   async function save() {

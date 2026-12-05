@@ -48,7 +48,7 @@ Return ONLY JSON: {"tips":[{"title":"max 8 words","detail":"1-2 sentences","save
           const raw = (await r.json())?.choices?.[0]?.message?.content || "";
           try {
             const out = JSON.parse(raw.replace(/```json|```/g, "").match(/\{[\s\S]*\}/)?.[0] || raw);
-            const tips = (out.tips || []).slice(0, 6).map(t => ({ title: String(t.title || "").slice(0, 80), detail: String(t.detail || "").slice(0, 400), save_eur_month: Math.max(0, Math.round(Number(t.save_eur_month) || 0)) })).filter(t => t.title);
+            const tips = (out.tips || []).slice(0, 6).map(t => ({ title: String(t.title || "").slice(0, 80), detail: String(t.detail || "").slice(0, 400), save_eur_month: Math.max(0, Math.round((Number(t.save_eur_month) || 0) * 100) / 100) })).filter(t => t.title);
             if (tips.length) { console.log("served by", model); return res.status(200).json({ tips }); }
           } catch (e) { console.error("bad output", model, e.message); }
         } else {

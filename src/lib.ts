@@ -77,8 +77,9 @@ export const lastOfMonth = (s: string) => iso(new Date(parse(s).getFullYear(), p
 export function dateLabel(s: string) { return parse(s).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); }
 
 // ---------- money ----------
-export function fmt(n: number, cur: Cur = "EUR", digits?: number) {
-  const d = digits ?? (cur === "PKR" || Math.abs(n) >= 1000 ? 0 : 2);
+/** Euro amounts always show cents (never rounded); rupees show whole numbers unless they have paisa. */
+export function fmt(n: number, cur: Cur = "EUR", _digits?: number) {
+  const d = cur === "EUR" ? 2 : Number.isInteger(Math.round(n * 100) / 100) ? 0 : 2;
   const s = Math.abs(n).toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d });
   return (n < 0 ? "−" : "") + (cur === "EUR" ? "€" + s : "Rs " + s);
 }

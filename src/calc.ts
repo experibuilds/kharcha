@@ -1,5 +1,5 @@
 import {
-  type Category, type Committee, type Goal, type Payment, type Profile, type Recurring, type Trip, type Tx,
+  fmt, type Category, type Committee, type Goal, type Payment, type Profile, type Recurring, type Trip, type Tx,
   addMonths, firstOfMonth, monthKey, monthsBetween, parse, toEur, today,
 } from "./lib";
 
@@ -153,8 +153,8 @@ export function afford(d: Data, priceEur: number, by: string) {
     const free = surplus - b.baseSaving;
     const need = priceEur - afterSaving;
     const n = free > 0 ? Math.ceil(need / free) : 0;
-    detail = free > 0 ? `Short by ${Math.round(need)} €. At your current pace you could afford it in ~${n} more month${n === 1 ? "" : "s"}.`
-      : `Short by ${Math.round(need)} €, and nothing is left over each month after commitments and savings.`;
+    detail = free > 0 ? `Short by ${fmt(need)}. At your current pace you could afford it in ~${n} more month${n === 1 ? "" : "s"}.`
+      : `Short by ${fmt(need)}, and nothing is left over each month after commitments and savings.`;
     verdict = "no";
   }
   return { verdict, detail, available: afterSaving, months, surplus, b };
@@ -204,26 +204,26 @@ export function insights(d: Data) {
   const progress = now.getDate() / dim;
   for (const r of rows) {
     if (r.avg > 20 && r.now > r.avg * 1.2 && r.now - r.avg > 15)
-      tips.push({ title: `${r.cat} is up`, detail: `${Math.round(r.now)} € this month vs ${Math.round(r.avg)} € average — ${Math.round((r.now / r.avg - 1) * 100)}% higher.`, save: r.now - r.avg });
+      tips.push({ title: `${r.cat} is up`, detail: `${fmt(r.now)} this month vs ${fmt(r.avg)} average — ${Math.round((r.now / r.avg - 1) * 100)}% higher.`, save: r.now - r.avg });
     else if (progress >= 0.33 && progress < 0.9 && r.avg > 30 && r.now / progress > r.avg * 1.25 && r.now > 20)
-      tips.push({ title: `${r.cat} is on pace to overshoot`, detail: `At this pace you'll spend ~${Math.round(r.now / progress)} € (avg ${Math.round(r.avg)} €).` });
+      tips.push({ title: `${r.cat} is on pace to overshoot`, detail: `At this pace you'll spend ~${fmt(r.now / progress)} (avg ${fmt(r.avg)}).` });
   }
   for (const cb of categoryBudgets(d)) if (cb.pct > 1)
-    tips.push({ title: `${cb.c.name} over budget`, detail: `${Math.round(cb.spent)} € spent (${cb.count}×) of a ${Math.round(cb.budget)} € monthly budget.` });
+    tips.push({ title: `${cb.c.name} over budget`, detail: `${fmt(cb.spent)} spent (${cb.count}×) of a ${fmt(cb.budget)} monthly budget.` });
   const subs = recurring.filter(r => r.active && r.kind === "expense" && r.category === "Subscriptions");
   if (subs.length) {
     const total = sum(subs.map(r => monthlyShare(r, d)));
-    tips.push({ title: `${subs.length} subscription${subs.length > 1 ? "s" : ""}: ${Math.round(total)} €/month`, detail: "Cancel any you haven't used in the last month: " + subs.map(s => s.name).join(", ") + "." });
+    tips.push({ title: `${subs.length} subscription${subs.length > 1 ? "s" : ""}: ${fmt(total)}/month`, detail: "Cancel any you haven't used in the last month: " + subs.map(s => s.name).join(", ") + "." });
   }
   const eatOut = (cur["Eating out"] || 0), groceries = cur["Groceries"] || 0;
   if (eatOut > 60 && eatOut > groceries * 0.6)
-    tips.push({ title: "Eating out vs groceries", detail: `Eating out (${Math.round(eatOut)} €) is ${Math.round(eatOut / Math.max(groceries, 1) * 100)}% of groceries. Cooking 2 more meals a week typically saves 40–80 €/month.`, save: eatOut * 0.3 });
+    tips.push({ title: "Eating out vs groceries", detail: `Eating out (${fmt(eatOut)}) is ${Math.round(eatOut / Math.max(groceries, 1) * 100)}% of groceries. Cooking 2 more meals a week typically saves 40–80 €/month.`, save: eatOut * 0.3 });
   if (b.income > 0 && b.committee / b.income > 0.25)
     tips.push({ title: "Committees are a big share", detail: `Committees take ${Math.round(b.committee / b.income * 100)}% of income. Avoid joining another until one finishes.` });
   if (b.income > 0 && b.fixed / b.income > 0.5)
     tips.push({ title: "Fixed costs above 50% of income", detail: `Monthly bills are ${Math.round(b.fixed / b.income * 100)}% of income — rent, insurance and contracts are where the big savings are.` });
   if (b.income > 0 && b.safeMonth < 0)
-    tips.push({ title: "Plan doesn't add up", detail: `Commitments + savings exceed income by ${Math.round(-b.safeMonth)} €/month. Lower the saving %, stretch a goal date, or cut a bill.` });
+    tips.push({ title: "Plan doesn't add up", detail: `Commitments + savings exceed income by ${fmt(-b.safeMonth)}/month. Lower the saving %, stretch a goal date, or cut a bill.` });
   const savingRate = b.incomeThisMonth > 0 ? (b.incomeThisMonth - b.spentThisMonth) / b.incomeThisMonth : null;
   return { trend, rows, tips, savingRate, b };
 }

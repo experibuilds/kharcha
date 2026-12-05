@@ -139,7 +139,7 @@ function AskAI() {
       // privacy: only category, merchant, amount (EUR), date and kind. Never notes or names.
       const tx = s.tx.filter(t => t.spent_on >= since).slice(0, 400).map(t => ({ k: t.kind === "income" ? "in" : "out", c: t.category, m: t.merchant || "", a: Math.round(t.amount_eur * 100) / 100, d: t.spent_on }));
       const b = insights(s).b;
-      const summary = { income: Math.round(b.income), bills: Math.round(b.fixed), rare_setaside: Math.round(b.rareSetAside), committees: Math.round(b.committee), saving_target: Math.round(b.plannedSaving), saving_pct: s.profile.saving_pct };
+      const summary = { income: Math.round(b.income * 100) / 100, bills: Math.round(b.fixed * 100) / 100, rare_setaside: Math.round(b.rareSetAside * 100) / 100, committees: Math.round(b.committee * 100) / 100, saving_target: Math.round(b.plannedSaving * 100) / 100, saving_pct: s.profile.saving_pct };
       const { data } = await supabase.auth.getSession();
       const r = await fetch("/api/ai", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token}` }, body: JSON.stringify({ tx, summary }) });
       const j = await r.json().catch(() => ({}));
