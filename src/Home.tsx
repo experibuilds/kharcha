@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useStore, type Store } from "./App";
 import { budget, categoryBudgets, committeeInfo, tripInfo } from "./calc";
-import { type Owed, type Recurring, addMonths, isSpend, spend, txMonth, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
+import { type Owed, type Recurring, addMonths, coveredMonths, isSpend, spend, txMonth, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
 
 export default function Home({ go }: { go: (t: "plans" | "insights") => void }) {
   const s = useStore();
@@ -230,18 +230,22 @@ function OwedRow({ o }: { o: Owed }) {
 export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string, months?: string[], amount?: number) {
   const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
   const covered = (months && months.length ? months : [forMonth || date]).map(m => m.slice(0, 7)).sort();
+  // a bill can be logged only once per month
+  const already = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(coveredMonths));
+  const dup = covered.filter(m => already.has(m));
+  if (dup.length) throw new Error(`${r.name} is already logged for ${dup.map(m => monthLabel(m + "-01", true)).join(", ")}. To change it, edit or delete that entry on Home.`);
   const each = amount ?? r.amount;
   // Several months paid together = ONE entry in the month the money was paid (it left your pocket then),
   // remembering which months it covers. A single month paid early/late can count for that month.
   const multi = covered.length > 1;
   const total = each * covered.length;
-  const { error } = await supabase.from("transactions").insert({
+  const { data: txRow, error } = await supabase.from("transactions").insert({
     kind: r.kind, amount: total, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(total, r.currency, rate) * 100) / 100,
     category: r.category, merchant: r.name + (multi ? ` (${covered.map(m => monthLabel(m + "-01").split(" ")[0]).join(", ")})` : ""),
     spent_on: date, recurring_id: r.id, household_id: r.household_id,
     for_month: !multi && covered[0] !== date.slice(0, 7) ? covered[0] + "-01" : null,
     covers: multi ? covered.join(",") : null,
-  });
+  }).select("id").single();
   if (error) throw error;
   const share = (Number(r.share_back) || 0) * (each / r.amount) * covered.length;
   if (r.kind === "expense" && share > 0) {
@@ -249,7 +253,7 @@ export async function logBillPayment(s: Store, r: Recurring, date: string, advan
     const who = names.length ? names : ["Others"];
     const per = Math.round(share / who.length * 100) / 100;
     const rows = who.map((n, i) => ({ from_name: n, amount: i === who.length - 1 ? Math.round((share - per * (who.length - 1)) * 100) / 100 : per,
-      currency: r.currency, category: r.category, recurring_id: r.id, due_from: date, household_id: r.household_id }));
+      currency: r.currency, category: r.category, recurring_id: r.id, for_tx: txRow.id, due_from: date, household_id: r.household_id }));
     const { error: e3 } = await supabase.from("owed").insert(rows);
     if (e3) throw e3;
   }

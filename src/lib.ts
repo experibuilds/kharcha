@@ -72,6 +72,8 @@ export function parse(s: string) { const [y, m, d] = s.slice(0, 10).split("-").m
 export const monthKey = (s: string) => s.slice(0, 7);
 /** The month an entry counts for: its "for month" if set (e.g. December rent paid on 30 Nov), else the day it happened. */
 export const txMonth = (t: { spent_on: string; for_month?: string | null }) => (t.for_month || t.spent_on).slice(0, 7);
+/** Months a bill entry pays for (a multi-month payment covers several). */
+export const coveredMonths = (t: { spent_on: string; for_month?: string | null; covers?: string | null }) => (t.covers ? t.covers.split(",") : [txMonth(t)]);
 export const bookDate = (t: { spent_on: string; for_month?: string | null }) => t.for_month && t.for_month.slice(0, 7) !== t.spent_on.slice(0, 7) ? t.for_month : t.spent_on;
 export function addMonths(s: string, n: number) {
   const d = parse(s); const day = d.getDate();

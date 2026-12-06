@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "./App";
-import { type Cur, type Kind, type Tx, addMonths, catList, dateLabel, errMsg, fmt, iso, parse, pkrPerEur, supabase, toEur, today } from "./lib";
+import { type Cur, type Kind, type Tx, addMonths, coveredMonths, catList, dateLabel, errMsg, fmt, iso, parse, pkrPerEur, supabase, toEur, today } from "./lib";
 
 type RateMode = "market" | "mine" | "custom" | "both";
 
@@ -79,6 +79,11 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
 
   async function save() {
     if (!valid || busy) return;
+    if (kind !== "refund" && billId) {
+      const m = forM;
+      const dupe = s.tx.find(t => t.id !== preset.id && t.recurring_id === billId && t.kind === kind && coveredMonths(t).includes(m));
+      if (dupe) { setErr(`That bill is already logged for ${m}. Edit or delete the existing entry instead.`); return; }
+    }
     setBusy(true); setErr("");
     try {
       const eur = cur === "PKR" && rateMode === "both" ? num(eurPaid) : toEur(n, cur, rate!);
@@ -103,6 +108,13 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
   async function del() {
     if (!armed) { setArmed(true); setTimeout(() => setArmed(false), 3000); return; }
     setBusy(true);
+    await supabase.from("owed").delete().eq("for_tx", preset.id!).is("received_tx", null);
+    const bill = s.recurring.find(r => r.id === preset.recurring_id);
+    if (bill && bill.share_back > 0) { // older entries (before v1.2.6): remove one set of open "owed" rows for this bill and date
+      const people = Math.max(1, (bill.share_with || "").split(",").filter(x => x.trim()).length);
+      const rows = s.owed.filter(o => o.recurring_id === bill.id && o.due_from === preset.spent_on && !o.for_tx).slice(0, people);
+      if (rows.length) await supabase.from("owed").delete().in("id", rows.map(o => o.id));
+    }
     const { error } = await supabase.from("transactions").delete().eq("id", preset.id!);
     if (error) { setErr(errMsg(error)); setBusy(false); return; }
     await s.reload(); s.toast("Deleted"); onClose();
