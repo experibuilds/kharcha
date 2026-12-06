@@ -214,7 +214,7 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
         {!more ? <button type="button" className="link" onClick={() => setMore(true)}>+ shop, note</button> : (
           <div className="grid2">
             <label>Shop / merchant
-              <input list="merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder={kind === "refund" ? "Who paid you back" : "e.g. Lidl"} maxLength={60} />
+              <input list="merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder={kind === "refund" ? "Who paid you back" : kind === "income" ? "Who paid you" : cat === "Groceries" ? "e.g. Lidl, Aldi" : cat === "Transport" ? "e.g. DB, Uber" : cat === "Eating out" ? "e.g. restaurant name" : "Shop or person"} maxLength={60} />
               <datalist id="merchants">{merchants.map(m => <option key={m} value={m} />)}</datalist>
             </label>
             <label>Note (private)<input value={note} onChange={e => setNote(e.target.value)} maxLength={200} /></label>

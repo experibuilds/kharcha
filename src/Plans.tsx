@@ -127,7 +127,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
   return (
     <Modal title={r.id ? "Edit" : f.kind === "income" ? "Add income" : f.every_months > 1 ? "Add rare cost" : "Add monthly bill"} onClose={onClose}>
       <form className="form" onSubmit={e => { e.preventDefault(); save(); }}>
-        <label>Name<input value={f.name} onChange={e => up("name", e.target.value)} placeholder={f.kind === "income" ? "Salary" : "e.g. Car insurance"} autoFocus maxLength={60} /></label>
+        <label>Name<input value={f.name} onChange={e => up("name", e.target.value)} placeholder={f.kind === "income" ? "e.g. Salary" : f.every_months === 1 ? "e.g. Rent, phone, gym" : f.every_months === 0 ? "e.g. New laptop, wedding gift" : "e.g. Car insurance"} autoFocus maxLength={60} /></label>
         <div className="grid2">
           <label>Amount<input inputMode="decimal" value={f.amount} onChange={e => up("amount", e.target.value)} placeholder="0" /></label>
           <label>Currency<select value={f.currency} onChange={e => up("currency", e.target.value)}><option>EUR</option><option>PKR</option></select></label>
@@ -136,7 +136,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
             <option value={1}>Every month</option><option value={2}>Every 2 months</option><option value={3}>Every 3 months</option>
             <option value={6}>Every 6 months</option><option value={12}>Every year</option><option value={24}>Every 2 years</option>
           </select></label>
-          <label>{f.kind === "income" ? "Next payday" : f.every_months === 0 ? "Due on" : "Next due"}<input type="date" value={f.next_due} onChange={e => up("next_due", e.target.value || today())} /></label>
+          <label>{f.kind === "income" ? "Expected next salary (approx.)" : f.every_months === 0 ? "Due on" : "Next due"}<input type="date" value={f.next_due} onChange={e => up("next_due", e.target.value || today())} /></label>
           <label>Category<select value={f.category} onChange={e => up("category", e.target.value)}>{cats.map(c => <option key={c}>{c}</option>)}</select></label>
           <label>Remind me<select value={f.remind_days} onChange={e => up("remind_days", Number(e.target.value))}>
             {[0, 1, 3, 7, 14, 30].map(d => <option key={d} value={d}>{d === 0 ? "On the day" : `${d} day${d > 1 ? "s" : ""} before`}</option>)}
@@ -190,6 +190,17 @@ function LogPayment({ r }: { r: Recurring }) {
   const toggle = (m: string) => setSel(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m].sort());
   const names = picked.map(m => monthLabel(m + "-01", true).split(" ")[0]);
   const label = n === 1 ? names[0] : `${n} months`;
+  // help text that matches this bill
+  const name = r.name;
+  const nextLabel = monthLabel(addMonths(cycleKey(s, today()) + "-01", 1), true).split(" ")[0];
+  const help = (r.kind === "income"
+    ? `Tick the month this money is for — e.g. received on 29 Nov for December → tick Dec. Your budget month starts on the day you received it, so an early or late ${name.toLowerCase()} is no problem.`
+    : r.every_months === 1
+      ? `Paid ${name} for several months at once? Tick them all: one ${fmt(per * 3, r.currency)} entry for 3 months, counted in the budget month you paid it. Paid early (e.g. ${nextLabel}'s ${name} a few days before)? Tick ${nextLabel}.`
+      : `Tick the due date this payment is for. It's paid from the money you set aside each month, so it doesn't reduce this month's spending money.`)
+    + (r.currency === "PKR" ? " Rupee amounts use the rate of your latest transfer unless you enter another one." : "")
+    + (r.share_back > 0 ? ` ${(r.share_with || "Others")} are added to "Owed to you" until you tap Received.` : "")
+    + " ✓ = already logged (edit or delete it on Home).";
   async function log() {
     if (!n || !(per > 0)) return;
     setBusy(true);
@@ -207,7 +218,7 @@ function LogPayment({ r }: { r: Recurring }) {
       <b>{r.kind === "income" ? "Already received" : "Already paid"}?</b>
       <div className="grid2">
         <label>{r.kind === "income" ? "Received on" : "Paid on"}<input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} /></label>
-        <label>Amount per month<input inputMode="decimal" value={each} onChange={e => setEach(e.target.value)} /></label>
+        <label>{r.kind === "income" ? "Amount received" : r.every_months === 1 ? "Amount per month" : "Amount"}<input inputMode="decimal" value={each} onChange={e => setEach(e.target.value)} /></label>
       </div>
       {r.currency === "PKR" && (() => { const eff = rate || auto?.rate || market; return <>
         <p className="small">{eff && per > 0 ? <>≈ <b>{fmt(per * Math.max(1, n) / eff)}</b> at Rs {eff.toFixed(2)} </> : null}
@@ -216,7 +227,10 @@ function LogPayment({ r }: { r: Recurring }) {
           <input inputMode="decimal" value={rateTxt} onChange={e => setRateTxt(e.target.value)} placeholder="Rs per 1 €" />
         </details>
       </>; })()}
-      <p className="small">Which month{r.every_months === 1 ? "s" : ""} does it cover? <span className="muted">(tick several if you paid them together)</span></p>
+      <p className="small">{r.kind === "income"
+        ? <>Which month's {r.name.toLowerCase()} is this?</>
+        : r.every_months === 1 ? <>Which month{n > 1 ? "s" : ""} does this payment cover? <span className="muted">(tick several if you paid them together)</span></>
+        : <>Which due date does this payment cover?</>}</p>
       <div className="month-grid">
         {options.map(m => (
           <button type="button" key={m} onClick={() => toggle(m)} disabled={loggedMonths.has(m)} className={"mchip" + (sel.includes(m) && !loggedMonths.has(m) ? " on" : "")} title={loggedMonths.has(m) ? "Already logged" : ""}>
@@ -227,7 +241,7 @@ function LogPayment({ r }: { r: Recurring }) {
       <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || !n || !(per > 0)}>
         {busy ? "Logging…" : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
       </button>
-      <p className="muted small">✓ = already logged (can't be logged twice — edit or delete it on Home). E.g. electric for Sep, Oct, Nov paid on 30 Nov → tick all three: one {fmt(per * 3, r.currency)} entry counted in November (when you paid), noted as covering Sep–Nov. A single month paid early (Dec rent on 30 Nov) counts for the month you tick{r.share_back > 0 ? "; your flatmates are added to “Owed to you”" : ""}.</p>
+      <p className="muted small">{help}</p>
     </div>
   );
 }

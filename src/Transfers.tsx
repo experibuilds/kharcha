@@ -87,7 +87,7 @@ export function TransferForm({ t, onClose }: { t?: Transfer; onClose: () => void
         <p className="muted small">Copy the two numbers from the transfer in your TapTapSend history.</p>
         <div className="grid2">
           <label>Euros sent<input inputMode="decimal" value={eur} onChange={e => setEur(e.target.value)} placeholder="e.g. 400" autoFocus={!t} /></label>
-          <label>Rupees received<input inputMode="decimal" value={pkr} onChange={e => setPkr(e.target.value)} placeholder="e.g. 124,800" /></label>
+          <label>Rupees received<input inputMode="decimal" value={pkr} onChange={e => setPkr(e.target.value)} placeholder={parseFloat(eur) > 0 ? `≈ ${Math.round(parseFloat(eur) * (s.transfers[0] ? s.transfers[0].pkr_received / (s.transfers[0].eur_sent + s.transfers[0].fee_eur) : s.rate)).toLocaleString("en-GB")}` : "from TapTapSend"} /></label>
           <label>Fee (€)<input inputMode="decimal" value={feeTouched ? fee : String(defaultFee(n(eur)))} onChange={e => { setFeeTouched(true); setFee(e.target.value); }} /></label>
           <label>Date<input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} /></label>
           <label>Service<input value={service} onChange={e => setService(e.target.value)} maxLength={30} /></label>
