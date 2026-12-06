@@ -147,7 +147,7 @@ export function budget(d: Data, opts: { excludeTrip?: string } = {}) {
   const cInfo = committees.map(c => ({ c, i: committeeInfo(c, payments, planRate(d), cur) })).filter(x => x.i.active);
   const committee = sum(cInfo.map(x => x.i.monthlyEur));
   // money flatmates etc. still owe you (you already paid it, you'll get it back)
-  const owedBack = sum((d.owed || []).map(o => toEur(o.amount, o.currency, planRate(d))));
+  const owedBack = sum((d.owed || []).filter(o => cycleKey(d, o.due_from) === cur).map(o => toEur(o.amount, o.currency, planRate(d))));
 
   const prev3 = [1, 2, 3].map(i => addMonths(cur + "-01", -i).slice(0, 7));
   const incomeTx = (m: string) => sum(tx.filter(t => t.kind === "income" && ck(t) === m).map(t => t.amount_eur));
