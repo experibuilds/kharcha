@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useStore } from "./App";
 import { afford, freeCash, insights, planRate } from "./calc";
 import Reports from "./Reports";
-import { type Cur, addMonths, errMsg, fmt, monthLabel, supabase, toEur, today } from "./lib";
+import { type Cur, addMonths, dateLabel, errMsg, fmt, monthLabel, supabase, toEur, today } from "./lib";
 
 export default function Insights() {
   const s = useStore();
@@ -12,11 +12,14 @@ export default function Insights() {
       <header className="top"><h1>Insights</h1></header>
 
       <section className="card">
-        <h3>This month's plan</h3>
+        <h3>{monthLabel(b.cur + "-01", true)} plan</h3>
+        <p className="muted small">{b.range.bySalary ? `Salary to salary: ${dateLabel(b.range.start)} → next salary ~${dateLabel(b.nextPay)}` : "No salary logged for this month yet — using your expected salary and the calendar month."}</p>
         <table className="plan">
           <tbody>
-            <tr><td>Income</td><td>{fmt(b.income, "EUR", 0)}</td></tr>
-            <tr><td>− Monthly bills</td><td>{fmt(b.fixed, "EUR", 0)}</td></tr>
+            <tr><td>Income{b.salaryIn ? "" : " (expected)"}</td><td>{fmt(b.income, "EUR", 0)}</td></tr>
+            <tr><td>− Bills paid from it{b.billsPaid > 0 ? " (incl. late/early ones)" : ""}</td><td>{fmt(b.billsPaid, "EUR", 0)}</td></tr>
+            <tr><td>− Bills still to pay</td><td>{fmt(b.billsDue, "EUR", 0)}</td></tr>
+            {b.owedBack > 0 && <tr><td>+ Owed back to you</td><td>{fmt(b.owedBack, "EUR", 0)}</td></tr>}
             <tr><td>− Rare-cost set-aside</td><td>{fmt(b.rareSetAside, "EUR", 0)}</td></tr>
             <tr><td>− Committees</td><td>{fmt(b.committee, "EUR", 0)}</td></tr>
             <tr><td>− Saving ({b.baseSaving > b.income * s.profile.saving_pct / 100 + 0.5 ? "goals need" : `${s.profile.saving_pct}%`})</td><td>{fmt(b.plannedSaving, "EUR", 0)}</td></tr>
@@ -40,7 +43,7 @@ export default function Insights() {
       </section>
 
       <section className="card">
-        <h3>By category · {monthLabel(today(), true)}</h3>
+        <h3>By category · {monthLabel(b.cur + "-01", true)}</h3>
         {rows.length === 0 ? <p className="muted small">No spending logged yet.</p> : <CatBars rows={rows.slice(0, 10)} />}
       </section>
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useStore, type Store } from "./App";
-import { budget, categoryBudgets, committeeInfo, rateFor, tripInfo, wallet } from "./calc";
+import { budget, categoryBudgets, committeeInfo, currentCycle, cycleKey, cycleRange, rateFor, tripInfo, wallet } from "./calc";
 import { WalletCard } from "./Transfers";
 import { type Owed, type Recurring, addMonths, coveredMonths, isSpend, spend, txMonth, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
 
@@ -9,12 +9,15 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
   const b = budget(s);
   const [filter, setFilter] = useState<"all" | "me" | "shared">("all");
   const [limit, setLimit] = useState(40);
-  const [month, setMonth] = useState(firstOfMonth(today()));
-  const isThisMonth = monthKey(month) === monthKey(today());
+  const cur = b.cur;
+  const [month, setMonth] = useState(cur); // budget month label YYYY-MM
+  const isThisMonth = month === cur;
+  const range = cycleRange(s, month);
+  const shift = (k: number) => { setMonth(addMonths(month + "-01", k).slice(0, 7)); setLimit(40); };
 
   const due = s.recurring.filter(r => r.active && daysUntil(r.next_due) <= Math.max(r.remind_days, 3));
-  const committeesDue = s.committees.map(c => ({ c, i: committeeInfo(c, s.payments, s.rate) })).filter(x => x.i.active && !x.i.paidThisMonth);
-  const tx = s.tx.filter(t => txMonth(t) === monthKey(month) && (filter === "all" || (filter === "me" ? !t.household_id : !!t.household_id)));
+  const committeesDue = s.committees.map(c => ({ c, i: committeeInfo(c, s.payments, s.rate, cur) })).filter(x => x.i.active && !x.i.paidThisMonth);
+  const tx = s.tx.filter(t => cycleKey(s, t.spent_on) === month && (filter === "all" || (filter === "me" ? !t.household_id : !!t.household_id)));
   const monthOut = tx.filter(isSpend).reduce((a, t) => a + spend(t), 0);
   const monthIn = tx.filter(t => t.kind === "income").reduce((a, t) => a + t.amount_eur, 0);
   const budgets = categoryBudgets(s);
@@ -24,7 +27,7 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
   return (
     <>
       <header className="top">
-        <div><p className="muted small">{monthLabel(today(), true)}</p><h1>Hi {s.profile.display_name?.split(" ")[0] || "there"}</h1></div>
+        <div><p className="muted small">{monthLabel(cur + "-01", true)} budget</p><h1>Hi {s.profile.display_name?.split(" ")[0] || "there"}</h1></div>
       </header>
 
       {noSetup ? (
@@ -40,11 +43,12 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
         </div>
       ) : (
         <div className="card hero" onClick={() => go("insights")} role="button">
-          <p className="muted small">Safe to spend · rest of {monthLabel(today(), true).split(" ")[0]}</p>
+          <p className="muted small">Safe to spend · until next salary</p>
           <p className={"big-num" + (b.left < 0 ? " neg" : "")}>{fmt(b.left, "EUR", 0)}</p>
           <p className="muted small">
-            {b.left > 0 ? `≈ ${fmt(b.perDay, "EUR", 0)} a day for ${b.daysLeft} days` : b.income ? "Over budget this month" : "Add your income in Plans to see this"}
+            {b.left > 0 ? `≈ ${fmt(b.perDay, "EUR", 0)} a day for ${b.daysLeft} days (salary ~${dateLabel(b.nextPay)})` : b.income ? "Over budget this month" : "Add your income in Plans to see this"}
           </p>
+          {!b.salaryIn && b.recIncome > 0 && <p className="small note">Using your expected salary. Log it when it arrives (Plans → salary → Log) — your {monthLabel(cur + "-01", true).split(" ")[0]} budget then starts from that day.</p>}
           <Bar value={b.spentVariable} max={Math.max(b.safeMonth, 1)} />
           <div className="mini-stats">
             <span><b>{fmt(b.income, "EUR", 0)}</b> income</span>
@@ -98,13 +102,14 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
 
       <section>
         <div className="month-nav">
-          <button className="icon-btn" onClick={() => { setMonth(addMonths(month, -1)); setLimit(40); }} aria-label="Previous month">‹</button>
-          <div className="grow center-text"><b>{isThisMonth ? "This month" : monthLabel(month, true)}</b>
+          <button className="icon-btn" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
+          <div className="grow center-text"><b>{monthLabel(month + "-01", true)}{isThisMonth ? " · now" : ""}</b>
+            <small className="muted">{range.bySalary ? `${dateLabel(range.start)} – ${dateLabel(range.end)} (salary to salary)` : "calendar month"}</small>
             <small className="muted"> −{fmt(monthOut, "EUR", 0)}{monthIn > 0 ? ` · +${fmt(monthIn, "EUR", 0)}` : ""}</small></div>
-          <button className="icon-btn" onClick={() => { setMonth(addMonths(month, 1)); setLimit(40); }} disabled={isThisMonth} aria-label="Next month">›</button>
+          <button className="icon-btn" onClick={() => shift(1)} disabled={isThisMonth} aria-label="Next month">›</button>
         </div>
         <div className="row between">
-          <button className="link" onClick={() => s.openAdd({ spent_on: isThisMonth ? today() : lastOfMonth(month) })}>+ Add {isThisMonth ? "entry" : `to ${monthLabel(month)}`}</button>
+          <button className="link" onClick={() => s.openAdd({ spent_on: isThisMonth ? today() : (range.end < today() ? range.end : lastOfMonth(month + "-01")) })}>+ Add {isThisMonth ? "entry" : `to ${monthLabel(month + "-01")}`}</button>
           {s.households.length > 0 && (
             <div className="seg small">
               {(["all", "me", "shared"] as const).map(f => <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{f === "all" ? "All" : f === "me" ? "Personal" : "Shared"}</button>)}
@@ -178,7 +183,7 @@ function CommitteeDue({ id, name, amount, due, round }: { id: string; name: stri
   const d = daysUntil(due);
   async function paid() {
     setBusy(true);
-    const { error } = await supabase.from("committee_payments").insert({ committee_id: id, month: firstOfMonth(today()) });
+    const { error } = await supabase.from("committee_payments").insert({ committee_id: id, month: currentCycle(s) + "-01" });
     if (error) { s.toast(errMsg(error)); setBusy(false); return; }
     await s.reload(); s.toast(`${name}: paid`);
   }

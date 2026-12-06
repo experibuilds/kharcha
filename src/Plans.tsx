@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "./App";
-import { committeeInfo, goalsInfo, isOneTime, monthlyShare, planRate, rateFor } from "./calc";
+import { committeeInfo, currentCycle, cycleKey, goalsInfo, isOneTime, monthlyShare, planRate, rateFor } from "./calc";
 import Trips from "./Trips";
 import { logBillPayment } from "./Home";
 import {
@@ -173,7 +173,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
 function LogPayment({ r }: { r: Recurring }) {
   const s = useStore();
   const [date, setDate] = useState(today());
-  const [sel, setSel] = useState<string[]>([today().slice(0, 7)]);
+  const [sel, setSel] = useState<string[]>([currentCycle(s)]);
   const [each, setEach] = useState(String(r.amount));
   const [rateTxt, setRateTxt] = useState("");
   const [market, setMarket] = useState<number | null>(null);
@@ -182,7 +182,7 @@ function LogPayment({ r }: { r: Recurring }) {
   const rate = parseFloat(rateTxt.replace(",", ".")) || 0;
   const [busy, setBusy] = useState(false);
   // months to choose from: 6 before the payment date up to 2 after
-  const options = Array.from({ length: 9 }, (_, k) => addMonths(date.slice(0, 7) + "-01", k - 6).slice(0, 7));
+  const options = Array.from({ length: 9 }, (_, k) => addMonths(cycleKey(s, date) + "-01", k - 6).slice(0, 7));
   const loggedMonths = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(coveredMonths));
   const picked = sel.filter(m => !loggedMonths.has(m));
   const n = picked.length;

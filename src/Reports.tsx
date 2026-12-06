@@ -1,34 +1,39 @@
 import { useMemo, useState } from "react";
 import { useStore, type Store } from "./App";
-import { budget, committeeInfo, goalsInfo, monthlyShare, planRate, tripInfo } from "./calc";
+import { budget, committeeInfo, currentCycle, cycleKey, cycleRange, goalsInfo, monthlyShare, planRate, tripInfo } from "./calc";
 import { Modal } from "./Plans";
 import { type Tx, addMonths, bookDate, isSpend, spend, txMonth, dateLabel, firstOfMonth, fmt, isPartnerCat, iso, lastOfMonth, monthKey, monthLabel, parse, today } from "./lib";
 
 type PeriodKey = "this-week" | "last-week" | "this-month" | "last-month" | string; // or "m:YYYY-MM"
-interface Period { key: PeriodKey; label: string; start: string; end: string; prevStart: string; prevEnd: string; unit: "week" | "month" }
+interface Period { key: PeriodKey; label: string; start: string; end: string; prevStart: string; prevEnd: string; unit: "week" | "month"; m?: string; pm?: string }
 
 function weekStart(d: string) { const x = parse(d); const dow = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dow); return iso(x); }
 const plusDays = (d: string, n: number) => { const x = parse(d); x.setDate(x.getDate() + n); return iso(x); };
 
-function period(key: PeriodKey): Period {
+function period(key: PeriodKey, st: Store): Period {
   const t = today();
   if (key === "this-week" || key === "last-week") {
     const s = key === "this-week" ? weekStart(t) : plusDays(weekStart(t), -7);
     const e = plusDays(s, 6);
     return { key, label: `${key === "this-week" ? "This week" : "Last week"} (${dateLabel(s)} – ${dateLabel(e)})`, start: s, end: e, prevStart: plusDays(s, -7), prevEnd: plusDays(s, -1), unit: "week" };
   }
-  const m = key === "this-month" ? firstOfMonth(t) : key === "last-month" ? addMonths(firstOfMonth(t), -1) : key.slice(2) + "-01";
-  const pm = addMonths(m, -1);
-  return { key, label: monthLabel(m, true), start: m, end: lastOfMonth(m), prevStart: pm, prevEnd: lastOfMonth(pm), unit: "month" };
+  // budget months run salary to salary (see calc.cycleKey)
+  const cur = currentCycle(st);
+  const m = key === "this-month" ? cur : key === "last-month" ? addMonths(cur + "-01", -1).slice(0, 7) : key.slice(2);
+  const pm = addMonths(m + "-01", -1).slice(0, 7);
+  const r = cycleRange(st, m), pr = cycleRange(st, pm);
+  return { key, label: monthLabel(m + "-01", true) + (r.bySalary ? ` (${dateLabel(r.start)} – ${dateLabel(r.end)})` : ""), start: r.start, end: r.end, prevStart: pr.start, prevEnd: pr.end, unit: "month", m, pm };
 }
 
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-const inP = (t: Tx, s: string, e: string) => bookDate(t) >= s && bookDate(t) <= e;
+const inP = (t: Tx, s: string, e: string) => t.spent_on >= s && t.spent_on <= e;
+/** Entries in a period: budget months by salary cycle, weeks by date. */
+const inPeriod = (st: Store, p: Period, prev = false) => (t: Tx) => p.unit === "month" ? cycleKey(st, t.spent_on) === (prev ? p.pm : p.m) : inP(t, prev ? p.prevStart : p.start, prev ? p.prevEnd : p.end);
 const r0 = (n: number) => Math.round(n);
 
 function analyse(st: Store, p: Period) {
-  const tx = st.tx.filter(t => inP(t, p.start, p.end)).sort((a, b) => a.spent_on.localeCompare(b.spent_on));
-  const prev = st.tx.filter(t => inP(t, p.prevStart, p.prevEnd));
+  const tx = st.tx.filter(inPeriod(st, p)).sort((a, b) => a.spent_on.localeCompare(b.spent_on));
+  const prev = st.tx.filter(inPeriod(st, p, true));
   const out = tx.filter(isSpend), inc = tx.filter(t => t.kind === "income");
   const spent = sum(out.map(spend)), earned = sum(inc.map(t => t.amount_eur));
   const prevSpent = sum(prev.filter(isSpend).map(spend));
@@ -152,13 +157,14 @@ function download(name: string, text: string, type: string) {
 export default function Reports() {
   const s = useStore();
   const months = useMemo(() => {
-    const set = new Set(s.tx.map(t => txMonth(t)));
-    return [...set].sort().reverse().filter(m => m < monthKey(addMonths(firstOfMonth(today()), -1)));
-  }, [s.tx]);
+    const cur = currentCycle(s);
+    const set = new Set(s.tx.map(t => cycleKey(s, t.spent_on)));
+    return [...set].sort().reverse().filter(m => m < addMonths(cur + "-01", -1).slice(0, 7));
+  }, [s]);
   const [key, setKey] = useState<PeriodKey>("this-month");
   const [preview, setPreview] = useState<string | null>(null);
   const [notes, setNotes] = useState(false);
-  const p = period(key);
+  const p = period(key, s);
   const fileBase = `kharcha-${p.start}_${p.end}`;
 
   return (
@@ -172,7 +178,7 @@ export default function Reports() {
       <div className="row gap wrap">
         <button className="btn primary" onClick={() => setPreview(simpleText(s, p))}>Simple report — for family</button>
         <button className="btn" onClick={() => download(`${fileBase}.md`, detailedMarkdown(s, p, notes), "text/markdown")}>Detailed report (.md)</button>
-        <button className="btn" onClick={() => download(`${fileBase}.csv`, csv(s.tx.filter(t => inP(t, p.start, p.end)), notes), "text/csv")}>Data (.csv)</button>
+        <button className="btn" onClick={() => download(`${fileBase}.csv`, csv(s.tx.filter(inPeriod(s, p)), notes), "text/csv")}>Data (.csv)</button>
       </div>
       <label className="toggle"><input type="checkbox" checked={notes} onChange={e => setNotes(e.target.checked)} /><span>Include my private notes in detailed files</span></label>
       <p className="muted small">Simple = plain words, no accounting terms — share on WhatsApp or save as PDF. Detailed = tables and definitions for a consultant or an AI.</p>
