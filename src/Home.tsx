@@ -227,8 +227,8 @@ function OwedRow({ o }: { o: Owed }) {
  * Log a payment (or income) for a recurring bill. advance=true moves the bill to its next due date.
  * months: the months this payment covers (one entry per month); amount: per-month amount (defaults to the bill amount).
  */
-export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string, months?: string[], amount?: number) {
-  const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
+export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string, months?: string[], amount?: number, rateOverride?: number) {
+  const rate = rateOverride && rateOverride > 0 ? rateOverride : r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
   const covered = (months && months.length ? months : [forMonth || date]).map(m => m.slice(0, 7)).sort();
   // a bill can be logged only once per month
   const already = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(coveredMonths));

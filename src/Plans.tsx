@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "./App";
 import { committeeInfo, goalsInfo, isOneTime, monthlyShare } from "./calc";
 import Trips from "./Trips";
 import { logBillPayment } from "./Home";
 import {
   type Committee, type Cur, type Goal, type Kind, type Recurring, addMonths, catList, dateLabel,
-  coveredMonths, errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, txMonth, supabase, toEur, today,
+  coveredMonths, errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, pkrPerEur, txMonth, supabase, toEur, today,
 } from "./lib";
 
 type Seg = "bills" | "committees" | "goals" | "trips";
@@ -175,6 +175,11 @@ function LogPayment({ r }: { r: Recurring }) {
   const [date, setDate] = useState(today());
   const [sel, setSel] = useState<string[]>([today().slice(0, 7)]);
   const [each, setEach] = useState(String(r.amount));
+  const [rateTxt, setRateTxt] = useState(s.profile.my_rate ? String(s.profile.my_rate) : "");
+  const [market, setMarket] = useState<number | null>(null);
+  const [saveMine, setSaveMine] = useState(false);
+  useEffect(() => { if (r.currency !== "PKR") return; let live = true; pkrPerEur(date).then(x => live && setMarket(x)).catch(() => {}); return () => { live = false; }; }, [date, r.currency]);
+  const rate = parseFloat(rateTxt.replace(",", ".")) || 0;
   const [busy, setBusy] = useState(false);
   // months to choose from: 6 before the payment date up to 2 after
   const options = Array.from({ length: 9 }, (_, k) => addMonths(date.slice(0, 7) + "-01", k - 6).slice(0, 7));
@@ -190,7 +195,9 @@ function LogPayment({ r }: { r: Recurring }) {
     setBusy(true);
     try {
       const covered = [...picked].sort();
-      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= covered[covered.length - 1], undefined, covered, per);
+      const useRate = r.currency === "PKR" ? (rate > 0 ? rate : market || undefined) : undefined;
+      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= covered[covered.length - 1], undefined, covered, per, useRate);
+      if (saveMine && rate > 0) await supabase.from("profiles").update({ my_rate: rate }).eq("id", s.profile.id);
       await s.reload(); s.toast(`${r.name}: ${names.join(", ")} logged`);
       setSel([]);
     } catch (e) { s.toast(errMsg(e)); }
@@ -203,6 +210,11 @@ function LogPayment({ r }: { r: Recurring }) {
         <label>{r.kind === "income" ? "Received on" : "Paid on"}<input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} /></label>
         <label>Amount per month<input inputMode="decimal" value={each} onChange={e => setEach(e.target.value)} /></label>
       </div>
+      {r.currency === "PKR" && <>
+        <label>Rate you got (Rs per 1 €, e.g. TapTapSend)<input inputMode="decimal" value={rateTxt} onChange={e => setRateTxt(e.target.value)} placeholder={market ? `market ${market.toFixed(2)}` : "e.g. 310.5"} /></label>
+        <p className="muted small">{per > 0 && (rate || market) ? <>≈ <b>{fmt(per * Math.max(1, n) / (rate || market!))}</b> {rate ? "at your rate" : "at the market rate (leave empty to use it)"}</> : "Leave empty to use the market rate of that day."}</p>
+        {rate > 0 && rate !== s.profile.my_rate && <label className="toggle"><input type="checkbox" checked={saveMine} onChange={e => setSaveMine(e.target.checked)} /><span>Save Rs {rate} as my usual rate</span></label>}
+      </>}
       <p className="small">Which month{r.every_months === 1 ? "s" : ""} does it cover? <span className="muted">(tick several if you paid them together)</span></p>
       <div className="month-grid">
         {options.map(m => (
