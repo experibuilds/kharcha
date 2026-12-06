@@ -19,6 +19,7 @@ export interface Tx {
   pkr_per_eur: number; amount_eur: number; category: string; merchant: string | null; note: string | null;
   spent_on: string; recurring_id: string | null; trip_id: string | null;
   for_month: string | null; // a bill paid early/late can count for another month
+  covers: string | null;    // one payment for several months, e.g. "2026-09,2026-10,2026-11"
 }
 export interface Owed {
   id: string; user_id: string; household_id: string | null; from_name: string; amount: number; currency: Cur; category: string;

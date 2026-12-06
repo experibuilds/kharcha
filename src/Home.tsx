@@ -231,11 +231,17 @@ export async function logBillPayment(s: Store, r: Recurring, date: string, advan
   const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
   const covered = (months && months.length ? months : [forMonth || date]).map(m => m.slice(0, 7)).sort();
   const each = amount ?? r.amount;
-  const { error } = await supabase.from("transactions").insert(covered.map(m => ({
-    kind: r.kind, amount: each, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(each, r.currency, rate) * 100) / 100,
-    category: r.category, merchant: r.name + (covered.length > 1 ? ` (${covered.length} months)` : ""), spent_on: date, recurring_id: r.id, household_id: r.household_id,
-    for_month: m !== date.slice(0, 7) ? m + "-01" : null,
-  })));
+  // Several months paid together = ONE entry in the month the money was paid (it left your pocket then),
+  // remembering which months it covers. A single month paid early/late can count for that month.
+  const multi = covered.length > 1;
+  const total = each * covered.length;
+  const { error } = await supabase.from("transactions").insert({
+    kind: r.kind, amount: total, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(total, r.currency, rate) * 100) / 100,
+    category: r.category, merchant: r.name + (multi ? ` (${covered.map(m => monthLabel(m + "-01").split(" ")[0]).join(", ")})` : ""),
+    spent_on: date, recurring_id: r.id, household_id: r.household_id,
+    for_month: !multi && covered[0] !== date.slice(0, 7) ? covered[0] + "-01" : null,
+    covers: multi ? covered.join(",") : null,
+  });
   if (error) throw error;
   const share = (Number(r.share_back) || 0) * (each / r.amount) * covered.length;
   if (r.kind === "expense" && share > 0) {

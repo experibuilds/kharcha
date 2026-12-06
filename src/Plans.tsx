@@ -178,7 +178,7 @@ function LogPayment({ r }: { r: Recurring }) {
   const [busy, setBusy] = useState(false);
   // months to choose from: 6 before the payment date up to 2 after
   const options = Array.from({ length: 9 }, (_, k) => addMonths(date.slice(0, 7) + "-01", k - 6).slice(0, 7));
-  const loggedMonths = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).map(txMonth));
+  const loggedMonths = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(t => t.covers ? t.covers.split(",") : [txMonth(t)]));
   const n = sel.length;
   const per = parseFloat(each.replace(",", ".")) || 0;
   const toggle = (m: string) => setSel(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m].sort());
@@ -213,7 +213,7 @@ function LogPayment({ r }: { r: Recurring }) {
       <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || !n || !(per > 0)}>
         {busy ? "Logging…" : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
       </button>
-      <p className="muted small">✓ = already logged. E.g. electric for Sep, Oct, Nov paid on 30 Nov → Paid on 30 Nov, tick Sep + Oct + Nov. Each month gets its own entry, so monthly totals stay right{r.share_back > 0 ? "; your flatmates are added to “Owed to you”" : ""}.</p>
+      <p className="muted small">✓ = already logged. E.g. electric for Sep, Oct, Nov paid on 30 Nov → tick all three: one {fmt(per * 3, r.currency)} entry counted in November (when you paid), noted as covering Sep–Nov. A single month paid early (Dec rent on 30 Nov) counts for the month you tick{r.share_back > 0 ? "; your flatmates are added to “Owed to you”" : ""}.</p>
     </div>
   );
 }
