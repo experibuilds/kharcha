@@ -184,17 +184,14 @@ function LogPayment({ r }: { r: Recurring }) {
   // months to choose from: 6 before the payment date up to 2 after
   const options = Array.from({ length: 9 }, (_, k) => addMonths(cycleKey(s, date) + "-01", k - 6).slice(0, 7));
   const loggedMonths = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(coveredMonths));
-  useEffect(() => { if (r.kind === "income") setSel([labelOfPayday(date)]); }, [date, r.kind]);
   const picked = sel.filter(m => !loggedMonths.has(m));
   // salary: the received date decides the month (28th–2nd → next month), and one salary per pay date
-  let incomeProblem = "";
-  if (r.kind === "income" && r.every_months === 1) {
-    const dateMonth = labelOfPayday(date);
-    const near = s.tx.find(t => t.recurring_id === r.id && t.kind === "income" && Math.abs(parse(t.spent_on).getTime() - parse(date).getTime()) < 10 * 864e5);
-    if (near) incomeProblem = `You already logged ${r.name} received on ${dateLabel(near.spent_on)}. To log another month, set the date you actually received that one.`;
-    else if (picked.length && picked.some(m => m !== dateMonth))
-      incomeProblem = `Received on ${dateLabel(date)} = ${monthLabel(dateMonth + "-01", true).split(" ")[0]}'s ${r.name.toLowerCase()}. For ${picked.filter(m => m !== dateMonth).map(m => monthLabel(m + "-01", true).split(" ")[0]).join(", ")}, set the date you received it (around the end of the month before).`;
-  }
+  // salary: the received date decides the month (28th–2nd → next month); one salary per budget month
+  const isSalary = r.kind === "income" && r.every_months === 1;
+  const salaryMonth = labelOfPayday(date);
+  const salaryName = monthLabel(salaryMonth + "-01", true).split(" ")[0];
+  const sameMonth = isSalary ? s.tx.find(t => t.recurring_id === r.id && t.kind === "income" && labelOfPayday(t.spent_on) === salaryMonth) : undefined;
+  const incomeProblem = sameMonth ? `${salaryName}'s ${r.name.toLowerCase()} is already logged (received ${dateLabel(sameMonth.spent_on)}). To change it, edit or delete that entry on Home.` : "";
   const n = picked.length;
   const per = parseFloat(each.replace(",", ".")) || 0;
   const toggle = (m: string) => setSel(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m].sort());
@@ -204,14 +201,23 @@ function LogPayment({ r }: { r: Recurring }) {
   const name = r.name;
   const nextLabel = monthLabel(addMonths(cycleKey(s, today()) + "-01", 1), true).split(" ")[0];
   const help = (r.kind === "income"
-    ? `Tick the month this money is for — e.g. received on 29 Nov for December → tick Dec. Your budget month starts on the day you received it, so an early or late ${name.toLowerCase()} is no problem.`
+    ? (isSalary ? `The date decides the month: received on the 28th–2nd counts for the next month (e.g. 29 Nov → December), otherwise the same month. Early or late is no problem.` : `Tick the month this money is for.`)
     : r.every_months === 1
       ? `Paid ${name} for several months at once? Tick them all: one ${fmt(per * 3, r.currency)} entry for 3 months, counted in the budget month you paid it. Paid early (e.g. ${nextLabel}'s ${name} a few days before)? Tick ${nextLabel}.`
       : `Tick the due date this payment is for. It's paid from the money you set aside each month, so it doesn't reduce this month's spending money.`)
     + (r.currency === "PKR" ? " Rupee amounts use the rate of your latest transfer unless you enter another one." : "")
     + (r.share_back > 0 ? ` ${(r.share_with || "Others")} are added to "Owed to you" until you tap Received.` : "")
-    + " ✓ = already logged (edit or delete it on Home).";
+    + (isSalary ? "" : " ✓ = already logged (edit or delete it on Home).");
   async function log() {
+    if (isSalary) {
+      if (incomeProblem || !(per > 0)) return;
+      setBusy(true);
+      try {
+        await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= salaryMonth, undefined, [salaryMonth], per);
+        await s.reload(); s.toast(`${salaryName} ${r.name.toLowerCase()} logged — your ${salaryName} budget starts ${dateLabel(date)}`);
+      } catch (e) { s.toast(errMsg(e)); }
+      setBusy(false); return;
+    }
     if (!n || !(per > 0)) return;
     setBusy(true);
     try {
@@ -237,6 +243,9 @@ function LogPayment({ r }: { r: Recurring }) {
           <input inputMode="decimal" value={rateTxt} onChange={e => setRateTxt(e.target.value)} placeholder="Rs per 1 €" />
         </details>
       </>; })()}
+      {isSalary ? (
+        !incomeProblem && <p className="small">This is your <b>{salaryName}</b> {r.name.toLowerCase()} — your {salaryName} budget starts on {dateLabel(date)}.</p>
+      ) : <>
       <p className="small">{r.kind === "income"
         ? <>Which month's {r.name.toLowerCase()} is this?</>
         : r.every_months === 1 ? <>Which month{n > 1 ? "s" : ""} does this payment cover? <span className="muted">(tick several if you paid them together)</span></>
@@ -248,8 +257,9 @@ function LogPayment({ r }: { r: Recurring }) {
           </button>
         ))}
       </div>
-      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || !n || !(per > 0) || !!incomeProblem}>
-        {busy ? "Logging…" : incomeProblem ? "Check the date" : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
+      </>}
+      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || (!isSalary && !n) || !(per > 0) || !!incomeProblem}>
+        {busy ? "Logging…" : incomeProblem ? "Already logged" : isSalary ? `Log ${salaryName} ${r.name.toLowerCase()}` : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
       </button>
       {incomeProblem && <p className="small err">{incomeProblem}</p>}
       <p className="muted small">{help}</p>
