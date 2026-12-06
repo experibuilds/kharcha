@@ -48,6 +48,7 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
           <p className="muted small">
             {b.left > 0 ? `≈ ${fmt(b.perDay, "EUR", 0)} a day for ${b.daysLeft} days (salary ~${dateLabel(b.nextPay)})` : b.income ? "Over budget this month" : "Add your income in Plans to see this"}
           </p>
+          {b.owedBack > 0 && <p className="small expected">→ <b>{fmt(b.leftExpected, "EUR", 0)}</b> once {s.owed.map(o => o.from_name).filter((x, i, a) => a.indexOf(x) === i).join(" & ")} pay{s.owed.length === 1 ? "s" : ""} you back ({fmt(b.owedBack, "EUR", 0)})</p>}
           {!b.salaryIn && b.recIncome > 0 && <p className="small note">Using your expected salary. Log it when it arrives (Plans → salary → Log) — your {monthLabel(cur + "-01", true).split(" ")[0]} budget then starts from that day.</p>}
           <Bar value={b.spentVariable} max={Math.max(b.safeMonth, 1)} />
           <div className="mini-stats">

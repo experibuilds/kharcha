@@ -19,7 +19,6 @@ export default function Insights() {
             <tr><td>Income{b.salaryIn ? "" : " (expected)"}</td><td>{fmt(b.income, "EUR", 0)}</td></tr>
             <tr><td>− Bills paid from it{b.billsPaid > 0 ? " (incl. late/early ones)" : ""}</td><td>{fmt(b.billsPaid, "EUR", 0)}</td></tr>
             <tr><td>− Bills still to pay</td><td>{fmt(b.billsDue, "EUR", 0)}</td></tr>
-            {b.owedBack > 0 && <tr><td>+ Owed back to you</td><td>{fmt(b.owedBack, "EUR", 0)}</td></tr>}
             <tr><td>− Rare-cost set-aside</td><td>{fmt(b.rareSetAside, "EUR", 0)}</td></tr>
             <tr><td>− Committees</td><td>{fmt(b.committee, "EUR", 0)}</td></tr>
             <tr><td>− Saving ({b.baseSaving > b.income * s.profile.saving_pct / 100 + 0.5 ? "goals need" : `${s.profile.saving_pct}%`})</td><td>{fmt(b.plannedSaving, "EUR", 0)}</td></tr>
@@ -29,6 +28,10 @@ export default function Insights() {
             {b.tripOverspend > 0 && <tr><td className="err">− Trip overspend</td><td className="err">{fmt(b.tripOverspend, "EUR", 0)}</td></tr>}
             <tr><td>Spent so far (day-to-day)</td><td>{fmt(b.spentVariable, "EUR", 0)}</td></tr>
             <tr className="total"><td>Left</td><td className={b.left < 0 ? "err" : "ok"}>{fmt(b.left, "EUR", 0)}</td></tr>
+            {b.owedBack > 0 && <>
+              <tr><td className="muted">+ Still owed to you (counts once you tap Received)</td><td className="muted">{fmt(b.owedBack, "EUR", 0)}</td></tr>
+              <tr><td className="muted">= Left once paid back</td><td className="muted">{fmt(b.leftExpected, "EUR", 0)}</td></tr>
+            </>}
           </tbody>
         </table>
         {savingRate !== null && <p className="muted small">Actual saving rate this month so far: <b>{Math.round(savingRate * 100)}%</b> of income received.</p>}

@@ -206,3 +206,4 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
 .note .row.gap input { width: auto; flex: 1; }
 .chip-select { width: auto; border-radius: 99px; padding: 7px 30px 7px 13px; font-size: 14px; background-color: var(--bg); }
 .chip-select.on { background-color: var(--brand); color: var(--brand-ink); border-color: var(--brand); font-weight: 600; }
+.expected { color: var(--ok); margin-top: 2px; }
