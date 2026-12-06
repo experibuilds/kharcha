@@ -48,8 +48,9 @@ function Bills() {
   const groups: { title: string; hint: string; items: Recurring[] }[] = [
     { title: "Income", hint: "Salary and other regular money in", items: s.recurring.filter(r => r.kind === "income") },
     { title: "Every month", hint: "Rent, phone, gym, subscriptions…", items: s.recurring.filter(r => r.kind === "expense" && r.every_months === 1) },
-    { title: "Rare & one-time costs", hint: "Yearly insurance, car service, a one-time purchase… spread into a monthly set-aside", items: s.recurring.filter(r => r.kind === "expense" && r.every_months !== 1) },
+    { title: "Rare & one-time costs", hint: "Yearly insurance, car service, a one-time purchase… spread into a monthly set-aside", items: s.recurring.filter(r => r.kind === "expense" && r.every_months !== 1 && !(isOneTime(r) && !r.active)) },
   ];
+  const done = s.recurring.filter(r => r.kind === "expense" && isOneTime(r) && !r.active);
   const partner = s.profile.partner_label || "Wife";
   const hasPartnerBills = s.recurring.some(r => r.category.startsWith(partner + " · "));
   return (
@@ -74,7 +75,7 @@ function Bills() {
                     <span className="amt">
                       {fmt(r.amount, r.currency)}
                       {r.share_back > 0 && <small className="muted">your share {fmt(r.amount - r.share_back, r.currency)}</small>}
-                      {r.every_months !== 1 && r.active ? <small className="muted">{fmt(monthlyShare(r, s), "EUR", 0)}/mo set aside</small> : r.currency === "PKR" ? <small className="muted">{fmt(eur, "EUR", 0)}</small> : null}
+                      {isOneTime(r) && r.active && r.next_due < today() ? <small className="err">overdue — mark it paid</small> : r.every_months !== 1 && r.active ? <small className="muted">{fmt(monthlyShare(r, s), "EUR", 0)}/mo set aside</small> : r.currency === "PKR" ? <small className="muted">{fmt(eur, "EUR", 0)}</small> : null}
                     </span>
                   </button>
                 );
@@ -83,6 +84,19 @@ function Bills() {
           )}
         </section>
       ))}
+      {done.length > 0 && (
+        <details className="section">
+          <summary className="muted small">Paid one-time costs ({done.length})</summary>
+          <div className="card list">
+            {done.map(r => (
+              <button key={r.id} className="tx faded" onClick={() => setEdit(r)}>
+                <span className="grow"><b>{r.name}</b><small className="muted">{r.category} · paid</small></span>
+                <span className="amt">{fmt(r.amount, r.currency)}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
       {edit && <RecurringForm r={edit} onClose={() => setEdit(null)} />}
     </>
   );
@@ -93,7 +107,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
   const [f, setF] = useState({
     kind: (r.kind || "expense") as Kind, name: r.name || "", amount: r.amount ? String(r.amount) : "", currency: (r.currency || "EUR") as Cur,
     category: r.category || (r.kind === "income" ? "Salary" : r.every_months && r.every_months > 1 ? "Insurance" : "Rent"),
-    every_months: r.every_months || 1, next_due: r.next_due || today(), remind_days: r.remind_days ?? 3, active: r.active ?? true,
+    every_months: r.every_months ?? 1, next_due: r.next_due || today(), remind_days: r.remind_days ?? 3, active: r.active ?? true,
     shared: !!r.household_id,
     split: (r.share_back || 0) > 0, people: r.share_with || "", each: r.share_back && r.share_with ? String(Math.round(r.share_back / r.share_with.split(",").filter(x => x.trim()).length * 100) / 100) : r.share_back ? String(r.share_back) : "",
   });
@@ -188,6 +202,8 @@ function LogPayment({ r }: { r: Recurring }) {
   // salary: the received date decides the month (28th–2nd → next month), and one salary per pay date
   // salary: the received date decides the month (28th–2nd → next month); one salary per budget month
   const isSalary = r.kind === "income" && r.every_months === 1;
+  const oneTime = r.every_months === 0;
+  const paidTx = oneTime ? s.tx.find(t => t.recurring_id === r.id && t.kind === r.kind) : undefined;
   const salaryMonth = labelOfPayday(date);
   const salaryName = monthLabel(salaryMonth + "-01", true).split(" ")[0];
   const sameMonth = isSalary ? s.tx.find(t => t.recurring_id === r.id && t.kind === "income" && labelOfPayday(t.spent_on) === salaryMonth) : undefined;
@@ -218,6 +234,16 @@ function LogPayment({ r }: { r: Recurring }) {
       } catch (e) { s.toast(errMsg(e)); }
       setBusy(false); return;
     }
+    if (oneTime) {
+      if (paidTx || !(per > 0)) return;
+      setBusy(true);
+      try {
+        const useRate = r.currency === "PKR" ? (rate > 0 ? rate : auto?.rate || market || undefined) : undefined;
+        await logBillPayment(s, r, date, true, undefined, [date.slice(0, 7)], per, useRate);
+        await s.reload(); s.toast(`${r.name}: marked paid`);
+      } catch (e) { s.toast(errMsg(e)); }
+      setBusy(false); return;
+    }
     if (!n || !(per > 0)) return;
     setBusy(true);
     try {
@@ -243,7 +269,10 @@ function LogPayment({ r }: { r: Recurring }) {
           <input inputMode="decimal" value={rateTxt} onChange={e => setRateTxt(e.target.value)} placeholder="Rs per 1 €" />
         </details>
       </>; })()}
-      {isSalary ? (
+      {oneTime ? (
+        paidTx ? <p className="small">Paid on <b>{dateLabel(paidTx.spent_on)}</b> — it's on Home under that date. Edit or delete it there.</p>
+          : <p className="small">Logs one expense on the date you paid. After that it moves to "Paid one-time costs".</p>
+      ) : isSalary ? (
         !incomeProblem && <p className="small">This is your <b>{salaryName}</b> {r.name.toLowerCase()} — your {salaryName} budget starts on {dateLabel(date)}.</p>
       ) : <>
       <p className="small">{r.kind === "income"
@@ -258,11 +287,11 @@ function LogPayment({ r }: { r: Recurring }) {
         ))}
       </div>
       </>}
-      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || (!isSalary && !n) || !(per > 0) || !!incomeProblem}>
-        {busy ? "Logging…" : incomeProblem ? "Already logged" : isSalary ? `Log ${salaryName} ${r.name.toLowerCase()}` : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
+      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || (!isSalary && !oneTime && !n) || !(per > 0) || !!incomeProblem || !!paidTx}>
+        {busy ? "Logging…" : incomeProblem || paidTx ? "Already paid" : oneTime ? "Mark paid" : isSalary ? `Log ${salaryName} ${r.name.toLowerCase()}` : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
       </button>
       {incomeProblem && <p className="small err">{incomeProblem}</p>}
-      <p className="muted small">{help}</p>
+      {!oneTime && <p className="muted small">{help}</p>}
     </div>
   );
 }
