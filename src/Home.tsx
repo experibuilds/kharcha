@@ -223,26 +223,35 @@ function OwedRow({ o }: { o: Owed }) {
 }
 
 /** Log a payment (or income) for a recurring bill. advance=true moves the bill to its next due date. */
-export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string) {
+/**
+ * Log a payment (or income) for a recurring bill. advance=true moves the bill to its next due date.
+ * months: the months this payment covers (one entry per month); amount: per-month amount (defaults to the bill amount).
+ */
+export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string, months?: string[], amount?: number) {
   const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
-  const { error } = await supabase.from("transactions").insert({
-    kind: r.kind, amount: r.amount, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(r.amount, r.currency, rate) * 100) / 100,
-    category: r.category, merchant: r.name, spent_on: date, recurring_id: r.id, household_id: r.household_id,
-    for_month: forMonth && forMonth.slice(0, 7) !== date.slice(0, 7) ? forMonth.slice(0, 7) + "-01" : null,
-  });
+  const covered = (months && months.length ? months : [forMonth || date]).map(m => m.slice(0, 7)).sort();
+  const each = amount ?? r.amount;
+  const { error } = await supabase.from("transactions").insert(covered.map(m => ({
+    kind: r.kind, amount: each, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(each, r.currency, rate) * 100) / 100,
+    category: r.category, merchant: r.name + (covered.length > 1 ? ` (${covered.length} months)` : ""), spent_on: date, recurring_id: r.id, household_id: r.household_id,
+    for_month: m !== date.slice(0, 7) ? m + "-01" : null,
+  })));
   if (error) throw error;
-  const share = Number(r.share_back) || 0;
+  const share = (Number(r.share_back) || 0) * (each / r.amount) * covered.length;
   if (r.kind === "expense" && share > 0) {
     const names = (r.share_with || "").split(",").map(x => x.trim()).filter(Boolean);
     const who = names.length ? names : ["Others"];
-    const each = Math.round(share / who.length * 100) / 100;
-    const rows = who.map((n, i) => ({ from_name: n, amount: i === who.length - 1 ? Math.round((share - each * (who.length - 1)) * 100) / 100 : each,
+    const per = Math.round(share / who.length * 100) / 100;
+    const rows = who.map((n, i) => ({ from_name: n, amount: i === who.length - 1 ? Math.round((share - per * (who.length - 1)) * 100) / 100 : per,
       currency: r.currency, category: r.category, recurring_id: r.id, due_from: date, household_id: r.household_id }));
     const { error: e3 } = await supabase.from("owed").insert(rows);
     if (e3) throw e3;
   }
   if (advance) {
-    const { error: e2 } = await supabase.from("recurring").update(r.every_months === 0 ? { active: false } : { next_due: addMonths(r.next_due, r.every_months) }).eq("id", r.id);
+    let next = r.next_due;
+    const last = covered[covered.length - 1];
+    if (r.every_months > 0) { do { next = addMonths(next, r.every_months); } while (next.slice(0, 7) <= last); }
+    const { error: e2 } = await supabase.from("recurring").update(r.every_months === 0 ? { active: false } : { next_due: next }).eq("id", r.id);
     if (e2) throw e2;
   }
 }

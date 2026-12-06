@@ -173,31 +173,47 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
 function LogPayment({ r }: { r: Recurring }) {
   const s = useStore();
   const [date, setDate] = useState(today());
-  const [forM, setForM] = useState(today().slice(0, 7));
+  const [sel, setSel] = useState<string[]>([today().slice(0, 7)]);
+  const [each, setEach] = useState(String(r.amount));
   const [busy, setBusy] = useState(false);
-  const options = [-1, 0, 1].map(k => addMonths(date.slice(0, 7) + "-01", k).slice(0, 7));
-  const done = s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind && txMonth(t) === forM);
-  const label = monthLabel(forM + "-01", true).split(" ")[0];
+  // months to choose from: 6 before the payment date up to 2 after
+  const options = Array.from({ length: 9 }, (_, k) => addMonths(date.slice(0, 7) + "-01", k - 6).slice(0, 7));
+  const loggedMonths = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).map(txMonth));
+  const n = sel.length;
+  const per = parseFloat(each.replace(",", ".")) || 0;
+  const toggle = (m: string) => setSel(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m].sort());
+  const names = sel.map(m => monthLabel(m + "-01", true).split(" ")[0]);
+  const label = n === 1 ? names[0] : `${n} months`;
   async function log() {
+    if (!n || !(per > 0)) return;
     setBusy(true);
     try {
-      // advance the due date only if this payment covers the one currently due
-      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= forM, forM + "-01");
-      await s.reload(); s.toast(`${r.name}: ${label} ${r.kind === "income" ? "income" : "payment"} logged`);
+      const covered = [...sel].sort();
+      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= covered[covered.length - 1], undefined, covered, per);
+      await s.reload(); s.toast(`${r.name}: ${names.join(", ")} logged`);
+      setSel([]);
     } catch (e) { s.toast(errMsg(e)); }
     setBusy(false);
   }
   return (
     <div className="note">
-      <b>{r.kind === "income" ? "Already received" : "Already paid"}?</b> {done.length > 0 && <span className="ok">✓ {label} logged{done.length > 1 ? ` (${done.length}×)` : ""}</span>}
+      <b>{r.kind === "income" ? "Already received" : "Already paid"}?</b>
       <div className="grid2">
         <label>{r.kind === "income" ? "Received on" : "Paid on"}<input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} /></label>
-        <label>Counts for<select value={forM} onChange={e => setForM(e.target.value)}>
-          {[...new Set([...options, forM])].sort().map(m => <option key={m} value={m}>{monthLabel(m + "-01", true)}</option>)}
-        </select></label>
+        <label>Amount per month<input inputMode="decimal" value={each} onChange={e => setEach(e.target.value)} /></label>
       </div>
-      <button type="button" className="btn small primary" onClick={log} disabled={busy}>{busy ? "Logging…" : `Log ${label} ${r.kind === "income" ? "income" : "payment"}`}</button>
-      <p className="muted small">E.g. December rent paid on 30 Nov → Paid on 30 Nov, Counts for December. Logged as this bill so it isn't counted twice{r.share_back > 0 ? "; your flatmates are added to “Owed to you”" : ""}.</p>
+      <p className="small">Which month{r.every_months === 1 ? "s" : ""} does it cover? <span className="muted">(tick several if you paid them together)</span></p>
+      <div className="month-grid">
+        {options.map(m => (
+          <button type="button" key={m} onClick={() => toggle(m)} className={"mchip" + (sel.includes(m) ? " on" : "")} title={loggedMonths.has(m) ? "Already logged" : ""}>
+            {monthLabel(m + "-01")}{loggedMonths.has(m) ? " ✓" : ""}
+          </button>
+        ))}
+      </div>
+      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || !n || !(per > 0)}>
+        {busy ? "Logging…" : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
+      </button>
+      <p className="muted small">✓ = already logged. E.g. electric for Sep, Oct, Nov paid on 30 Nov → Paid on 30 Nov, tick Sep + Oct + Nov. Each month gets its own entry, so monthly totals stay right{r.share_back > 0 ? "; your flatmates are added to “Owed to you”" : ""}.</p>
     </div>
   );
 }
