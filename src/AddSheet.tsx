@@ -60,6 +60,10 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
     return list;
   }, [kind, s.tx, s.profile, s.categories, preset.category]);
 
+  // Buttons: categories you have bills for (plus the selected one); everything else in a dropdown.
+  const billCats = useMemo(() => new Set(s.recurring.filter(r => r.active && r.kind === (kind === "income" ? "income" : "expense")).map(r => r.category)), [s.recurring, kind]);
+  const quick = cats.filter(c => billCats.has(c));
+  const moreCats = cats.filter(c => !quick.includes(c));
   const merchants = useMemo(() => [...new Set(s.tx.filter(t => t.merchant && (!cat || t.category === cat)).map(t => t.merchant!))].slice(0, 30), [s.tx, cat]);
   const n = parseFloat(amount.replace(",", "."));
   const num = (x: string) => parseFloat(x.replace(",", "."));
@@ -158,7 +162,13 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
         ) : <p className="muted small fx-line">{market ? `1 € = Rs ${market.toFixed(1)} (${date === today() ? "today" : dateLabel(date)})` : " "}</p>}
 
         <div className="chips">
-          {cats.map(c => <button type="button" key={c} className={"chip" + (cat === c ? " on" : "")} onClick={() => setCat(c)}>{c}</button>)}
+          {quick.map(c => <button type="button" key={c} className={"chip" + (cat === c ? " on" : "")} onClick={() => setCat(c)}>{c}</button>)}
+          {moreCats.length > 0 && (
+            <select className={"chip-select" + (cat && !quick.includes(cat) ? " on" : "")} value={cat && !quick.includes(cat) ? cat : ""} onChange={e => setCat(e.target.value)} aria-label="More categories">
+              <option value="">{quick.length ? "More categories…" : "Pick a category…"}</option>
+              {moreCats.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          )}
           {newCat === null ? <button type="button" className="chip add" onClick={() => setNewCat("")}>+ New</button> : (
             <span className="chip-input">
               <input autoFocus value={newCat} onChange={e => setNewCat(e.target.value)} placeholder="Category name" maxLength={40}
