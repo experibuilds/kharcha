@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "./App";
+import { rateFor } from "./calc";
 import { type Cur, type Kind, type Tx, addMonths, coveredMonths, catList, dateLabel, errMsg, fmt, iso, parse, pkrPerEur, supabase, toEur, today } from "./lib";
 
 type RateMode = "market" | "mine" | "custom" | "both";
@@ -20,13 +21,11 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
   const [market, setMarket] = useState<number | null>(null);
   const [rateMode, setRateMode] = useState<RateMode>(() => {
     if (editing && preset.pkr_per_eur) return "custom";
-    const m = localStorage.getItem("rateMode") as RateMode | null;
-    return m === "mine" && !s.profile.my_rate ? "market" : m || (s.profile.my_rate ? "mine" : "market");
+    return "mine"; // "mine" = rate of your latest transfer (or fallback rate); falls back to market when there is none
   });
-  const [customRate, setCustomRate] = useState(preset.pkr_per_eur ? String(Math.round(preset.pkr_per_eur * 100) / 100) : s.profile.my_rate ? String(s.profile.my_rate) : "");
+  const [customRate, setCustomRate] = useState(preset.pkr_per_eur ? String(Math.round(preset.pkr_per_eur * 100) / 100) : "");
   const [eurPaid, setEurPaid] = useState("");
   const [rateOpen, setRateOpen] = useState(false);
-  const [saveMine, setSaveMine] = useState(false);
   const [newCat, setNewCat] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -66,16 +65,17 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
   const moreCats = cats.filter(c => !quick.includes(c));
   const merchants = useMemo(() => [...new Set(s.tx.filter(t => t.merchant && (!cat || t.category === cat)).map(t => t.merchant!))].slice(0, 30), [s.tx, cat]);
   const n = parseFloat(amount.replace(",", "."));
+  const auto = useMemo(() => rateFor(s, date), [s, date]);
   const num = (x: string) => parseFloat(x.replace(",", "."));
 
   // effective rate (PKR per 1 EUR)
   const rate: number | null = cur === "EUR" ? market
     : rateMode === "market" ? market
-    : rateMode === "mine" ? s.profile.my_rate
+    : rateMode === "mine" ? (auto?.rate ?? market)
     : rateMode === "custom" ? (num(customRate) > 0 ? num(customRate) : null)
     : (n > 0 && num(eurPaid) > 0 ? n / num(eurPaid) : null);
   const valid = n > 0 && !!cat && !!rate;
-  const rateLabel = rateMode === "market" ? `market rate ${date === today() ? "today" : dateLabel(date)}` : rateMode === "mine" ? "your rate" : rateMode === "custom" ? "custom rate" : "from the two amounts";
+  const rateLabel = rateMode === "market" ? `market rate ${date === today() ? "today" : dateLabel(date)}` : rateMode === "mine" ? (auto ? `from your ${auto.label} transfer` : `market rate ${date === today() ? "today" : dateLabel(date)}`) : rateMode === "custom" ? "custom rate" : "from the two amounts";
 
   async function save() {
     if (!valid || busy) return;
@@ -99,9 +99,7 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
         ? await supabase.from("transactions").update(row).eq("id", preset.id!)
         : await supabase.from("transactions").insert(row);
       if (error) throw error;
-      if (saveMine && cur === "PKR" && rate) await supabase.from("profiles").update({ my_rate: Math.round(rate * 100) / 100 }).eq("id", s.profile.id);
       localStorage.setItem("lastCur", cur); localStorage.setItem("lastShared", shared ? "1" : "0");
-      if (cur === "PKR") localStorage.setItem("rateMode", rateMode === "both" || rateMode === "custom" ? (s.profile.my_rate || saveMine ? "mine" : "market") : rateMode);
       await s.reload(); s.toast(editing ? "Updated" : `Saved ${fmt(n, cur)}`); onClose();
     } catch (e) { setErr(errMsg(e)); setBusy(false); }
   }
@@ -161,13 +159,13 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
               <div className="rate-panel">
                 <div className="seg small wrap">
                   <button type="button" className={rateMode === "market" ? "on" : ""} onClick={() => setRateMode("market")}>Market{market ? ` ${market.toFixed(1)}` : ""}</button>
-                  {s.profile.my_rate && <button type="button" className={rateMode === "mine" ? "on" : ""} onClick={() => setRateMode("mine")}>My rate {s.profile.my_rate}</button>}
+                  {auto && <button type="button" className={rateMode === "mine" ? "on" : ""} onClick={() => setRateMode("mine")}>Transfer {auto.rate.toFixed(1)}</button>}
                   <button type="button" className={rateMode === "custom" ? "on" : ""} onClick={() => setRateMode("custom")}>Custom</button>
                   <button type="button" className={rateMode === "both" ? "on" : ""} onClick={() => setRateMode("both")}>€ + Rs amounts</button>
                 </div>
-                {rateMode === "custom" && <label>Rs per 1 € (e.g. your TapTapSend rate)<input inputMode="decimal" value={customRate} onChange={e => setCustomRate(e.target.value)} placeholder="310.5" /></label>}
+                {!auto && <p className="muted small">Tip: log your TapTapSend transfers on Home and their real rate is used automatically.</p>}
+                {rateMode === "custom" && <label>Rs per 1 €<input inputMode="decimal" value={customRate} onChange={e => setCustomRate(e.target.value)} placeholder="310.5" /></label>}
                 {rateMode === "both" && <label>Euros this cost you (e.g. what you sent)<input inputMode="decimal" value={eurPaid} onChange={e => setEurPaid(e.target.value)} placeholder="€" /></label>}
-                {(rateMode === "custom" || rateMode === "both") && rate && <label className="toggle"><input type="checkbox" checked={saveMine} onChange={e => setSaveMine(e.target.checked)} /><span>Use Rs {rate.toFixed(2)} as my rate from now on</span></label>}
               </div>
             )}
           </div>

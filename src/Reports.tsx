@@ -103,7 +103,8 @@ function detailedMarkdown(st: Store, p: Period, includeNotes: boolean) {
     ["Generated", new Date().toISOString()], ["Source", "kharcha (getkharcha.vercel.app)"],
     ["Reporting currency", "EUR. PKR entries are converted with the rate locked on each entry (column pkr_per_eur = PKR per 1 EUR)."],
     ["Household context", "Couple; husband lives in Germany (EUR income), wife and family in Pakistan (PKR expenses). Committees = rotating savings groups (ROSCA)."],
-    ["Own transfer rate (planning)", st.profile.my_rate ? `${st.profile.my_rate} PKR/EUR` : "not set"], ["Market rate today", `${e2(st.rate)} PKR/EUR`],
+    ["Planning rate", `${e2(planRate(st))} PKR/EUR (${st.transfers.length ? "latest transfer, fee included" : st.profile.my_rate ? "fallback rate" : "market"})`],
+    ["Transfers EUR→PKR in period", (() => { const ts = st.transfers.filter(t => t.sent_on >= p.start && t.sent_on <= p.end); return ts.length ? `${ts.length}: €${e2(ts.reduce((a, t) => a + t.eur_sent + t.fee_eur, 0))} → Rs ${r0(ts.reduce((a, t) => a + t.pkr_received, 0))}` : "none"; })()], ["Market rate today", `${e2(st.rate)} PKR/EUR`],
     ["Target saving rate", `${st.profile.saving_pct}% of income`], ["Emergency fund target", `${st.profile.emergency_months} months of expenses`],
     ["Private notes included", includeNotes ? "yes" : "no"],
   ]), "");

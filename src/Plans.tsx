@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "./App";
-import { committeeInfo, goalsInfo, isOneTime, monthlyShare } from "./calc";
+import { committeeInfo, goalsInfo, isOneTime, monthlyShare, planRate, rateFor } from "./calc";
 import Trips from "./Trips";
 import { logBillPayment } from "./Home";
 import {
@@ -64,7 +64,7 @@ function Bills() {
           {g.items.length === 0 ? <p className="muted card small">{g.hint}</p> : (
             <div className="card list">
               {g.items.map(r => {
-                const eur = toEur(r.amount, r.currency, s.profile.my_rate || s.rate);
+                const eur = toEur(r.amount, r.currency, planRate(s));
                 return (
                   <button key={r.id} className={"tx" + (r.active ? "" : " faded")} onClick={() => setEdit(r)}>
                     <span className="grow">
@@ -142,8 +142,8 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
             {[0, 1, 3, 7, 14, 30].map(d => <option key={d} value={d}>{d === 0 ? "On the day" : `${d} day${d > 1 ? "s" : ""} before`}</option>)}
           </select></label>
         </div>
-        {f.every_months > 1 && amt > 0 && <p className="note">Set aside <b>{fmt(toEur(amt, f.currency, s.profile.my_rate || s.rate) / f.every_months, "EUR")}</b> every month so it's ready when due.</p>}
-        {f.every_months === 0 && amt > 0 && (() => { const m = Math.max(1, monthsBetween(today(), f.next_due) + 1); return <p className="note">One-time: set aside <b>{fmt(toEur(amt, f.currency, s.profile.my_rate || s.rate) / m, "EUR")}</b>/month for {m} month{m > 1 ? "s" : ""}. Mark it paid on Home when it's done.</p>; })()}
+        {f.every_months > 1 && amt > 0 && <p className="note">Set aside <b>{fmt(toEur(amt, f.currency, planRate(s)) / f.every_months, "EUR")}</b> every month so it's ready when due.</p>}
+        {f.every_months === 0 && amt > 0 && (() => { const m = Math.max(1, monthsBetween(today(), f.next_due) + 1); return <p className="note">One-time: set aside <b>{fmt(toEur(amt, f.currency, planRate(s)) / m, "EUR")}</b>/month for {m} month{m > 1 ? "s" : ""}. Mark it paid on Home when it's done.</p>; })()}
         {f.kind === "expense" && <label className="toggle"><input type="checkbox" checked={f.split} onChange={e => up("split", e.target.checked)} /><span>Others pay me back part of it (e.g. flatmates)</span></label>}
         {f.kind === "expense" && f.split && (() => {
           const names = f.people.split(",").map(x => x.trim()).filter(Boolean);
@@ -175,10 +175,10 @@ function LogPayment({ r }: { r: Recurring }) {
   const [date, setDate] = useState(today());
   const [sel, setSel] = useState<string[]>([today().slice(0, 7)]);
   const [each, setEach] = useState(String(r.amount));
-  const [rateTxt, setRateTxt] = useState(s.profile.my_rate ? String(s.profile.my_rate) : "");
+  const [rateTxt, setRateTxt] = useState("");
   const [market, setMarket] = useState<number | null>(null);
-  const [saveMine, setSaveMine] = useState(false);
   useEffect(() => { if (r.currency !== "PKR") return; let live = true; pkrPerEur(date).then(x => live && setMarket(x)).catch(() => {}); return () => { live = false; }; }, [date, r.currency]);
+  const auto = r.currency === "PKR" ? rateFor(s, date) : null;
   const rate = parseFloat(rateTxt.replace(",", ".")) || 0;
   const [busy, setBusy] = useState(false);
   // months to choose from: 6 before the payment date up to 2 after
@@ -195,9 +195,8 @@ function LogPayment({ r }: { r: Recurring }) {
     setBusy(true);
     try {
       const covered = [...picked].sort();
-      const useRate = r.currency === "PKR" ? (rate > 0 ? rate : market || undefined) : undefined;
+      const useRate = r.currency === "PKR" ? (rate > 0 ? rate : auto?.rate || market || undefined) : undefined;
       await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= covered[covered.length - 1], undefined, covered, per, useRate);
-      if (saveMine && rate > 0) await supabase.from("profiles").update({ my_rate: rate }).eq("id", s.profile.id);
       await s.reload(); s.toast(`${r.name}: ${names.join(", ")} logged`);
       setSel([]);
     } catch (e) { s.toast(errMsg(e)); }
@@ -210,11 +209,13 @@ function LogPayment({ r }: { r: Recurring }) {
         <label>{r.kind === "income" ? "Received on" : "Paid on"}<input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} /></label>
         <label>Amount per month<input inputMode="decimal" value={each} onChange={e => setEach(e.target.value)} /></label>
       </div>
-      {r.currency === "PKR" && <>
-        <label>Rate you got (Rs per 1 €, e.g. TapTapSend)<input inputMode="decimal" value={rateTxt} onChange={e => setRateTxt(e.target.value)} placeholder={market ? `market ${market.toFixed(2)}` : "e.g. 310.5"} /></label>
-        <p className="muted small">{per > 0 && (rate || market) ? <>≈ <b>{fmt(per * Math.max(1, n) / (rate || market!))}</b> {rate ? "at your rate" : "at the market rate (leave empty to use it)"}</> : "Leave empty to use the market rate of that day."}</p>
-        {rate > 0 && rate !== s.profile.my_rate && <label className="toggle"><input type="checkbox" checked={saveMine} onChange={e => setSaveMine(e.target.checked)} /><span>Save Rs {rate} as my usual rate</span></label>}
-      </>}
+      {r.currency === "PKR" && (() => { const eff = rate || auto?.rate || market; return <>
+        <p className="small">{eff && per > 0 ? <>≈ <b>{fmt(per * Math.max(1, n) / eff)}</b> at Rs {eff.toFixed(2)} </> : null}
+          <span className="muted">({rate ? "your entered rate" : auto ? `from your ${auto.label} transfer` : "market rate — log your TapTapSend transfer on Home to use your real rate"})</span></p>
+        <details className="small"><summary className="link">Use a different rate</summary>
+          <input inputMode="decimal" value={rateTxt} onChange={e => setRateTxt(e.target.value)} placeholder="Rs per 1 €" />
+        </details>
+      </>; })()}
       <p className="small">Which month{r.every_months === 1 ? "s" : ""} does it cover? <span className="muted">(tick several if you paid them together)</span></p>
       <div className="month-grid">
         {options.map(m => (

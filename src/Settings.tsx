@@ -34,10 +34,10 @@ export default function Settings() {
         </div>
         <label>Free cash right now (€) — used for "Can I afford it?" and trips<input inputMode="decimal" value={f.cash_now} onChange={e => up("cash_now", e.target.value)} /></label>
         <div className="grid2">
-          <label>My transfer rate (Rs per 1 €)<input inputMode="decimal" value={f.my_rate} onChange={e => up("my_rate", e.target.value)} placeholder={`market ≈ ${s.rate.toFixed(1)}`} /></label>
+          <label>Fallback rate (Rs per 1 €)<input inputMode="decimal" value={f.my_rate} onChange={e => up("my_rate", e.target.value)} placeholder={`market ≈ ${s.rate.toFixed(1)}`} /></label>
           <label>Partner categories label<input value={f.partner_label} onChange={e => up("partner_label", e.target.value)} maxLength={20} /></label>
         </div>
-        <p className="muted small">My rate = what you actually get (e.g. TapTapSend). Used by default for new PKR entries and for planning; each entry can still use the market rate, a custom rate, or the € + Rs amounts.</p>
+        <p className="muted small">Rupee payments use the real rate of your latest logged transfer (Home → Money sent to Pakistan). This fallback is only used before your first transfer; leave it empty to use the market rate.</p>
         <button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </form>
       <CategoriesCard />

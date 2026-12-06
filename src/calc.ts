@@ -1,17 +1,38 @@
 import {
-  fmt, type Category, type Committee, type Goal, type Payment, type Profile, type Recurring, type Trip, type Tx,
+  fmt, type Transfer, transferRate, type Category, type Committee, type Goal, type Payment, type Profile, type Recurring, type Trip, type Tx,
   addMonths, firstOfMonth, isSpend, monthKey, txMonth, monthsBetween, parse, spend, toEur, today,
 } from "./lib";
 
 export interface Data {
   profile: Profile; tx: Tx[]; recurring: Recurring[]; goals: Goal[]; committees: Committee[]; payments: Payment[];
-  categories: Category[]; trips: Trip[];
+  categories: Category[]; trips: Trip[]; transfers: Transfer[];
   rate: number; // market PKR per EUR today
 }
 
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 /** Rate used for planned (future) PKR amounts: your own transfer rate if set, else today's market rate. */
-export const planRate = (d: Pick<Data, "profile" | "rate">) => d.profile.my_rate || d.rate;
+export const planRate = (d: Pick<Data, "profile" | "rate" | "transfers">) => {
+  const last = [...(d.transfers || [])].sort((a, b) => b.sent_on.localeCompare(a.sent_on))[0];
+  return last ? transferRate(last) : d.profile.my_rate || d.rate;
+};
+/** Rate for a rupee payment on a date: your latest transfer on or before that date (fee included), else your fallback rate. Null = use the market rate. */
+export function rateFor(d: Pick<Data, "profile" | "transfers">, date: string): { rate: number; label: string; t?: Transfer } | null {
+  const t = [...(d.transfers || [])].filter(x => x.sent_on <= date).sort((a, b) => b.sent_on.localeCompare(a.sent_on) || 0)[0];
+  if (t) return { rate: transferRate(t), label: `${t.service} ${t.sent_on.slice(8, 10)}.${t.sent_on.slice(5, 7)}.`, t };
+  if (d.profile.my_rate) return { rate: d.profile.my_rate, label: "your fallback rate" };
+  return null;
+}
+/** Rupees left from transfers: received minus rupees spent (entries + committee payments) since the first transfer. */
+export function wallet(d: Data) {
+  const ts = d.transfers || [];
+  if (!ts.length) return null;
+  const since = ts.reduce((m, t) => (t.sent_on < m ? t.sent_on : m), ts[0].sent_on);
+  const received = sum(ts.map(t => t.pkr_received));
+  const spentTx = sum(d.tx.filter(t => t.currency === "PKR" && t.spent_on >= since && (t.kind === "expense" || t.kind === "refund")).map(t => (t.kind === "refund" ? -t.amount : t.amount)));
+  const committeePaid = sum(d.payments.filter(p => p.month >= since.slice(0, 7) + "-01").map(p => { const c = d.committees.find(x => x.id === p.committee_id); return c && c.currency === "PKR" ? c.monthly_amount : 0; }));
+  const last = [...ts].sort((a, b) => b.sent_on.localeCompare(a.sent_on))[0];
+  return { received, spent: spentTx + committeePaid, left: received - spentTx - committeePaid, since, last, lastRate: transferRate(last), eurSent: sum(ts.map(t => t.eur_sent + t.fee_eur)) };
+}
 /** Your own share of a recurring item: for shared bills (e.g. rent split with flatmates) the paid-back part is removed. */
 export const netAmount = (r: Recurring) => (r.kind === "expense" ? Math.max(0, r.amount - (Number(r.share_back) || 0)) : r.amount);
 const recEur = (r: Recurring, d: Data) => toEur(netAmount(r), r.currency, planRate(d));

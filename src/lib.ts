@@ -39,6 +39,14 @@ export interface Committee {
   member_names: string | null; start_month: string; payout_month: string; due_day: number; goal_id: string | null;
 }
 export interface Payment { committee_id: string; month: string }
+export interface Transfer {
+  id: string; user_id: string; household_id: string | null; sent_on: string; eur_sent: number; fee_eur: number;
+  pkr_received: number; service: string; note: string | null;
+}
+/** Real rate of a transfer, fee included: rupees received per euro that left your account. */
+export const transferRate = (t: Transfer) => t.pkr_received / (t.eur_sent + t.fee_eur);
+/** TapTapSend charges 1 € on transfers under 170 €. */
+export const defaultFee = (eur: number) => (eur > 0 && eur < 170 ? 1 : 0);
 export interface Category { id: string; user_id: string; household_id: string | null; kind: Kind; name: string; custom: boolean; monthly_budget: number | null }
 export interface PlanLine { label: string; amount: number; currency: Cur }
 export interface Trip {

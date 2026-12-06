@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useStore, type Store } from "./App";
-import { budget, categoryBudgets, committeeInfo, tripInfo } from "./calc";
+import { budget, categoryBudgets, committeeInfo, rateFor, tripInfo, wallet } from "./calc";
+import { WalletCard } from "./Transfers";
 import { type Owed, type Recurring, addMonths, coveredMonths, isSpend, spend, txMonth, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
 
 export default function Home({ go }: { go: (t: "plans" | "insights") => void }) {
@@ -52,6 +53,8 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
           </div>
         </div>
       )}
+
+      {(wallet(s) || s.tx.some(t => t.currency === "PKR") || s.recurring.some(r => r.currency === "PKR")) && <WalletCard />}
 
       {s.owed.length > 0 && (
         <section>
@@ -194,7 +197,7 @@ function OwedRow({ o }: { o: Owed }) {
   async function received() {
     setBusy(true);
     try {
-      const rate = o.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(today());
+      const rate = (o.currency === "PKR" ? rateFor(s, today())?.rate : null) || await pkrPerEur(today());
       const { data, error } = await supabase.from("transactions").insert({
         kind: "refund", amount: o.amount, currency: o.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(o.amount, o.currency, rate) * 100) / 100,
         category: o.category, merchant: o.from_name, spent_on: today(), recurring_id: o.recurring_id, household_id: o.household_id,
@@ -228,7 +231,7 @@ function OwedRow({ o }: { o: Owed }) {
  * months: the months this payment covers (one entry per month); amount: per-month amount (defaults to the bill amount).
  */
 export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string, months?: string[], amount?: number, rateOverride?: number) {
-  const rate = rateOverride && rateOverride > 0 ? rateOverride : r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
+  const rate = rateOverride && rateOverride > 0 ? rateOverride : (r.currency === "PKR" ? rateFor(s, date)?.rate : null) || await pkrPerEur(date);
   const covered = (months && months.length ? months : [forMonth || date]).map(m => m.slice(0, 7)).sort();
   // a bill can be logged only once per month
   const already = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(coveredMonths));

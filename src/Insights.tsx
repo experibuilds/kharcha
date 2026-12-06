@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useStore } from "./App";
-import { afford, freeCash, insights } from "./calc";
+import { afford, freeCash, insights, planRate } from "./calc";
 import Reports from "./Reports";
 import { type Cur, addMonths, errMsg, fmt, monthLabel, supabase, toEur, today } from "./lib";
 
@@ -29,7 +29,7 @@ export default function Insights() {
           </tbody>
         </table>
         {savingRate !== null && <p className="muted small">Actual saving rate this month so far: <b>{Math.round(savingRate * 100)}%</b> of income received.</p>}
-        <p className="muted small">Planned PKR amounts use {s.profile.my_rate ? `your rate 1 € = Rs ${s.profile.my_rate}` : `today's market rate 1 € = Rs ${s.rate.toFixed(1)}`}. Logged entries keep the rate they were saved with.</p>
+        <p className="muted small">Planned PKR amounts use {s.transfers.length ? `your latest transfer's rate 1 € = Rs ${planRate(s).toFixed(2)}` : s.profile.my_rate ? `your fallback rate 1 € = Rs ${s.profile.my_rate}` : `today's market rate 1 € = Rs ${s.rate.toFixed(1)}`}. Logged entries keep the rate they were saved with.</p>
       </section>
 
       <Afford />

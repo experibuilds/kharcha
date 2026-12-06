@@ -123,7 +123,7 @@ function TripForm({ t, onClose }: { t: Partial<Trip>; onClose: () => void }) {
           ))}
           <button type="button" className="link" onClick={() => setLines([...lines, { label: "", amount: "", currency: "PKR" }])}>+ Add line</button>
         </div>
-        <p className="small">Planned total: <b>{fmt(planned, "EUR", 0)}</b> <span className="muted">(Rs at {rate.toFixed(1)} {s.profile.my_rate ? "— your rate" : "— market rate"})</span></p>
+        <p className="small">Planned total: <b>{fmt(planned, "EUR", 0)}</b> <span className="muted">(Rs at {rate.toFixed(1)} {s.transfers.length ? "— your latest transfer" : s.profile.my_rate ? "— your fallback rate" : "— market rate"})</span></p>
 
         <h3>How much can you spend?</h3>
         <table className="plan small"><tbody>
