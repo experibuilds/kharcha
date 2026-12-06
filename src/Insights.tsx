@@ -137,7 +137,7 @@ function AskAI() {
     try {
       const since = addMonths(today(), -3);
       // privacy: only category, merchant, amount (EUR), date and kind. Never notes or names.
-      const tx = s.tx.filter(t => t.spent_on >= since).slice(0, 400).map(t => ({ k: t.kind === "income" ? "in" : "out", c: t.category, m: t.merchant || "", a: Math.round(t.amount_eur * 100) / 100, d: t.spent_on }));
+      const tx = s.tx.filter(t => t.spent_on >= since).slice(0, 400).map(t => ({ k: t.kind === "income" ? "in" : t.kind === "refund" ? "back" : "out", c: t.category, m: t.merchant || "", a: Math.round(t.amount_eur * 100) / 100, d: t.spent_on }));
       const b = insights(s).b;
       const summary = { income: Math.round(b.income * 100) / 100, bills: Math.round(b.fixed * 100) / 100, rare_setaside: Math.round(b.rareSetAside * 100) / 100, committees: Math.round(b.committee * 100) / 100, saving_target: Math.round(b.plannedSaving * 100) / 100, saving_pct: s.profile.saving_pct };
       const { data } = await supabase.auth.getSession();

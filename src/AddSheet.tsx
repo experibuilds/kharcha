@@ -100,7 +100,7 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
     const name = (newCat || "").trim().slice(0, 40);
     if (!name) return setNewCat(null);
     if (!cats.includes(name)) {
-      const { error } = await supabase.from("categories").insert({ kind, name, custom: true });
+      const { error } = await supabase.from("categories").insert({ kind: kind === "income" ? "income" : "expense", name, custom: true });
       if (error && !/duplicate/i.test(error.message)) return setErr(errMsg(error));
       await s.reload();
     }
@@ -115,10 +115,12 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
           <div className="seg">
             <button type="button" className={kind === "expense" ? "on" : ""} onClick={() => { setKind("expense"); setCat(""); }}>Expense</button>
             <button type="button" className={kind === "income" ? "on" : ""} onClick={() => { setKind("income"); setCat(""); }}>Income</button>
+            <button type="button" className={kind === "refund" ? "on" : ""} onClick={() => { setKind("refund"); setMore(true); }}>Paid back</button>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
         </div>
         {editing && <p className="muted small">Editing an entry — change anything, or delete it.</p>}
+        {kind === "refund" && <p className="muted small">Money someone paid you back (e.g. a flatmate's rent share). It lowers your spending in the category you pick.</p>}
 
         <div className="amount-row">
           <button type="button" className="cur" onClick={() => setCur(cur === "EUR" ? "PKR" : "EUR")} aria-label="Switch currency">{cur === "EUR" ? "€" : "Rs"}</button>
@@ -178,7 +180,7 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
         {!more ? <button type="button" className="link" onClick={() => setMore(true)}>+ shop, note</button> : (
           <div className="grid2">
             <label>Shop / merchant
-              <input list="merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder="e.g. Lidl" maxLength={60} />
+              <input list="merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder={kind === "refund" ? "Who paid you back" : "e.g. Lidl"} maxLength={60} />
               <datalist id="merchants">{merchants.map(m => <option key={m} value={m} />)}</datalist>
             </label>
             <label>Note (private)<input value={note} onChange={e => setNote(e.target.value)} maxLength={200} /></label>

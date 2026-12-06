@@ -1,6 +1,6 @@
 import {
   fmt, type Category, type Committee, type Goal, type Payment, type Profile, type Recurring, type Trip, type Tx,
-  addMonths, firstOfMonth, monthKey, monthsBetween, parse, toEur, today,
+  addMonths, firstOfMonth, isSpend, monthKey, monthsBetween, parse, spend, toEur, today,
 } from "./lib";
 
 export interface Data {
@@ -12,7 +12,9 @@ export interface Data {
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 /** Rate used for planned (future) PKR amounts: your own transfer rate if set, else today's market rate. */
 export const planRate = (d: Pick<Data, "profile" | "rate">) => d.profile.my_rate || d.rate;
-const recEur = (r: Recurring, d: Data) => toEur(r.amount, r.currency, planRate(d));
+/** Your own share of a recurring item: for shared bills (e.g. rent split with flatmates) the paid-back part is removed. */
+export const netAmount = (r: Recurring) => (r.kind === "expense" ? Math.max(0, r.amount - (Number(r.share_back) || 0)) : r.amount);
+const recEur = (r: Recurring, d: Data) => toEur(netAmount(r), r.currency, planRate(d));
 
 /** Monthly set-aside for a recurring expense: monthly = full; rare = amount / interval; one-time = spread until due. */
 export function monthlyShare(r: Recurring, d: Data) {
@@ -47,17 +49,17 @@ export function tripInfo(t: Trip, d: Data) {
   const r = planRate(d);
   const planned = sum((t.plan || []).map(l => toEur(Number(l.amount) || 0, l.currency, r)));
   const funded = t.from_month_eur + t.from_saving_eur + t.from_cash_eur;
-  const spentTx = d.tx.filter(x => x.trip_id === t.id && x.kind === "expense");
-  const spent = sum(spentTx.map(x => x.amount_eur));
+  const spentTx = d.tx.filter(x => x.trip_id === t.id && isSpend(x));
+  const spent = sum(spentTx.map(spend));
   const byLine: Record<string, number> = {};
-  for (const x of spentTx) byLine[x.category] = (byLine[x.category] || 0) + x.amount_eur;
+  for (const x of spentTx) byLine[x.category] = (byLine[x.category] || 0) + spend(x);
   const now = today();
   const status = now < t.start_date ? "upcoming" : now > t.end_date ? "done" : "now";
   return { planned, funded, spent, left: funded - spent, overspend: Math.max(0, spent - funded), status, byLine, count: spentTx.length };
 }
 
 // ---------- monthly budget ----------
-const isVariable = (t: Tx) => t.kind === "expense" && !t.recurring_id && !t.trip_id;
+const isVariable = (t: Tx) => isSpend(t) && !t.recurring_id && !t.trip_id;
 
 export function budget(d: Data, opts: { excludeTrip?: string } = {}) {
   const { tx, recurring, committees, payments, profile } = d;
@@ -71,7 +73,7 @@ export function budget(d: Data, opts: { excludeTrip?: string } = {}) {
   const thisM = monthKey(today());
   const prev3 = [1, 2, 3].map(i => monthKey(addMonths(today(), -i)));
   const incomeTx = (m: string) => sum(tx.filter(t => t.kind === "income" && monthKey(t.spent_on) === m).map(t => t.amount_eur));
-  const variableTx = (m: string) => sum(tx.filter(t => isVariable(t) && monthKey(t.spent_on) === m).map(t => t.amount_eur));
+  const variableTx = (m: string) => sum(tx.filter(t => isVariable(t) && monthKey(t.spent_on) === m).map(spend));
   const histMonths = prev3.filter(m => tx.some(t => monthKey(t.spent_on) === m));
   const avgIncomeTx = histMonths.length ? sum(histMonths.map(incomeTx)) / histMonths.length : 0;
   const avgVariable = histMonths.length ? sum(histMonths.map(variableTx)) / histMonths.length : variableTx(thisM);
@@ -93,7 +95,7 @@ export function budget(d: Data, opts: { excludeTrip?: string } = {}) {
   const left = safeMonth - spentVariable - tripFromMonth - tripOverspend;
   const now = parse(today());
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
-  const spentThisMonth = sum(tx.filter(t => t.kind === "expense" && monthKey(t.spent_on) === thisM).map(t => t.amount_eur));
+  const spentThisMonth = sum(tx.filter(t => isSpend(t) && monthKey(t.spent_on) === thisM).map(spend));
   return {
     income, recIncome, fixed, rareSetAside, committee, committed, goalNeed, baseSaving, plannedSaving, savingCut,
     safeMonth, spentVariable, tripFromMonth, tripOverspend, monthTrips, left, perDay: left / daysLeft, daysLeft,
@@ -122,7 +124,7 @@ export function emergencyTarget(d: Data) {
   const fixed = sum(exp.filter(r => r.every_months === 1).map(r => monthlyShare(r, d)));
   const rare = sum(exp.filter(r => r.every_months > 1).map(r => monthlyShare(r, d)));
   const months = [1, 2, 3].map(i => monthKey(addMonths(today(), -i))).filter(m => d.tx.some(t => monthKey(t.spent_on) === m));
-  const v = (m: string) => sum(d.tx.filter(t => isVariable(t) && monthKey(t.spent_on) === m).map(t => t.amount_eur));
+  const v = (m: string) => sum(d.tx.filter(t => isVariable(t) && monthKey(t.spent_on) === m).map(spend));
   const avgVariable = months.length ? sum(months.map(v)) / months.length : v(monthKey(today()));
   return d.profile.emergency_months * (fixed + rare + avgVariable);
 }
@@ -172,9 +174,9 @@ export function tripCapacity(d: Data, startDate: string, excludeTrip?: string) {
 // ---------- category budgets ----------
 export function categoryBudgets(d: Data, month = monthKey(today())) {
   return d.categories.filter(c => c.kind === "expense" && c.monthly_budget != null && c.monthly_budget > 0).map(c => {
-    const txs = d.tx.filter(t => t.kind === "expense" && t.category === c.name && monthKey(t.spent_on) === month);
-    const spent = sum(txs.map(t => t.amount_eur));
-    return { c, spent, count: txs.length, budget: c.monthly_budget!, pct: spent / c.monthly_budget! };
+    const txs = d.tx.filter(t => isSpend(t) && t.category === c.name && monthKey(t.spent_on) === month);
+    const spent = sum(txs.map(spend));
+    return { c, spent, count: txs.filter(t => t.kind === "expense").length, budget: c.monthly_budget!, pct: spent / c.monthly_budget! };
   }).sort((a, b) => b.pct - a.pct);
 }
 
@@ -183,12 +185,12 @@ export function insights(d: Data) {
   const { tx, recurring } = d;
   const thisM = monthKey(today());
   const months6 = [5, 4, 3, 2, 1, 0].map(i => monthKey(addMonths(firstOfMonth(today()), -i)));
-  const exp = tx.filter(t => t.kind === "expense");
-  const trend = months6.map(m => ({ m, total: sum(exp.filter(t => monthKey(t.spent_on) === m).map(t => t.amount_eur)) }));
+  const exp = tx.filter(isSpend);
+  const trend = months6.map(m => ({ m, total: sum(exp.filter(t => monthKey(t.spent_on) === m).map(spend)) }));
 
   const byCat = (m: string) => {
     const o: Record<string, number> = {};
-    for (const t of exp) if (monthKey(t.spent_on) === m && !t.trip_id) o[t.category] = (o[t.category] || 0) + t.amount_eur;
+    for (const t of exp) if (monthKey(t.spent_on) === m && !t.trip_id) o[t.category] = (o[t.category] || 0) + spend(t);
     return o;
   };
   const cur = byCat(thisM);

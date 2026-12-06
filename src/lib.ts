@@ -6,7 +6,10 @@ export const supabase = createClient(
 );
 
 export type Cur = "EUR" | "PKR";
-export type Kind = "expense" | "income";
+export type Kind = "expense" | "income" | "refund";
+/** Signed spending in EUR: expenses count up, money paid back (refund) counts down. */
+export const spend = (t: { kind: Kind; amount_eur: number }) => (t.kind === "expense" ? t.amount_eur : t.kind === "refund" ? -t.amount_eur : 0);
+export const isSpend = (t: { kind: Kind }) => t.kind === "expense" || t.kind === "refund";
 
 export interface Profile { id: string; display_name: string | null; saving_pct: number; emergency_months: number; cash_now: number; my_rate: number | null; partner_label: string }
 export interface Household { id: string; name: string; invite_code: string; created_by: string }
@@ -16,9 +19,14 @@ export interface Tx {
   pkr_per_eur: number; amount_eur: number; category: string; merchant: string | null; note: string | null;
   spent_on: string; recurring_id: string | null; trip_id: string | null;
 }
+export interface Owed {
+  id: string; user_id: string; household_id: string | null; from_name: string; amount: number; currency: Cur; category: string;
+  recurring_id: string | null; for_tx: string | null; due_from: string; received_tx: string | null;
+}
 export interface Recurring {
   id: string; user_id: string; household_id: string | null; kind: Kind; name: string; amount: number; currency: Cur;
   category: string; every_months: number; next_due: string; remind_days: number; active: boolean;
+  share_back: number; share_with: string | null;
 }
 export interface Goal {
   id: string; user_id: string; household_id: string | null; kind: "goal" | "emergency"; name: string;
@@ -47,7 +55,8 @@ export const isPartnerCat = (c: string, label: string) => c.startsWith(`${label 
 
 // All category names for a kind: partner group + defaults + custom ones (no duplicates).
 export function catList(kind: Kind, profile: Profile, custom: Category[]) {
-  const base = kind === "expense" ? [...partnerCats(profile.partner_label), ...EXPENSE_CATS] : INCOME_CATS;
+  const base = kind === "income" ? INCOME_CATS : [...partnerCats(profile.partner_label), ...EXPENSE_CATS];
+  if (kind === "refund") kind = "expense";
   const extra = custom.filter(c => c.kind === kind && c.custom).map(c => c.name);
   return [...new Set([...base, ...extra])];
 }

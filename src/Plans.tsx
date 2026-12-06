@@ -72,6 +72,7 @@ function Bills() {
                     </span>
                     <span className="amt">
                       {fmt(r.amount, r.currency)}
+                      {r.share_back > 0 && <small className="muted">your share {fmt(r.amount - r.share_back, r.currency)}</small>}
                       {r.every_months !== 1 && r.active ? <small className="muted">{fmt(monthlyShare(r, s), "EUR", 0)}/mo set aside</small> : r.currency === "PKR" ? <small className="muted">{fmt(eur, "EUR", 0)}</small> : null}
                     </span>
                   </button>
@@ -93,6 +94,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
     category: r.category || (r.kind === "income" ? "Salary" : r.every_months && r.every_months > 1 ? "Insurance" : "Rent"),
     every_months: r.every_months || 1, next_due: r.next_due || today(), remind_days: r.remind_days ?? 3, active: r.active ?? true,
     shared: !!r.household_id,
+    split: (r.share_back || 0) > 0, people: r.share_with || "", each: r.share_back && r.share_with ? String(Math.round(r.share_back / r.share_with.split(",").filter(x => x.trim()).length * 100) / 100) : r.share_back ? String(r.share_back) : "",
   });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [armed, setArmed] = useState(false);
   const up = (k: keyof typeof f, v: unknown) => setF({ ...f, [k]: v });
@@ -103,8 +105,13 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
     const amount = parseFloat(f.amount.replace(",", "."));
     if (!f.name.trim() || !(amount > 0)) { setErr("Name and amount are needed."); return; }
     setBusy(true); setErr("");
+    const names = f.people.split(",").map(x => x.trim()).filter(Boolean);
+    const each = parseFloat(f.each.replace(",", ".")) || 0;
+    const shareBack = f.kind === "expense" && f.split ? Math.round(each * Math.max(1, names.length) * 100) / 100 : 0;
+    if (shareBack >= amount) { setErr("What others pay back must be less than the full amount."); return; }
     const row = { kind: f.kind, name: f.name.trim(), amount, currency: f.currency, category: f.category, every_months: f.every_months,
-      next_due: f.next_due, remind_days: f.remind_days, active: f.active, household_id: f.shared && h ? h.id : null };
+      next_due: f.next_due, remind_days: f.remind_days, active: f.active, household_id: f.shared && h ? h.id : null,
+      share_back: shareBack, share_with: shareBack ? names.join(", ") || null : null };
     const { error } = r.id ? await supabase.from("recurring").update(row).eq("id", r.id) : await supabase.from("recurring").insert(row);
     if (error) { setErr(errMsg(error)); setBusy(false); return; }
     await s.reload(); s.toast("Saved"); onClose();
@@ -136,6 +143,19 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
         </div>
         {f.every_months > 1 && amt > 0 && <p className="note">Set aside <b>{fmt(toEur(amt, f.currency, s.profile.my_rate || s.rate) / f.every_months, "EUR")}</b> every month so it's ready when due.</p>}
         {f.every_months === 0 && amt > 0 && (() => { const m = Math.max(1, monthsBetween(today(), f.next_due) + 1); return <p className="note">One-time: set aside <b>{fmt(toEur(amt, f.currency, s.profile.my_rate || s.rate) / m, "EUR")}</b>/month for {m} month{m > 1 ? "s" : ""}. Mark it paid on Home when it's done.</p>; })()}
+        {f.kind === "expense" && <label className="toggle"><input type="checkbox" checked={f.split} onChange={e => up("split", e.target.checked)} /><span>Others pay me back part of it (e.g. flatmates)</span></label>}
+        {f.kind === "expense" && f.split && (() => {
+          const names = f.people.split(",").map(x => x.trim()).filter(Boolean);
+          const each = parseFloat(f.each.replace(",", ".")) || 0;
+          const back = each * Math.max(1, names.length);
+          return <>
+            <div className="grid2">
+              <label>Who (comma separated)<input value={f.people} onChange={e => up("people", e.target.value)} placeholder="Ali, Jonas" /></label>
+              <label>Each pays back<input inputMode="decimal" value={f.each} onChange={e => up("each", e.target.value)} placeholder="263.33" /></label>
+            </div>
+            {amt > 0 && each > 0 && <p className="note">You pay {fmt(amt, f.currency)}, get back {fmt(back, f.currency)} → <b>your share {fmt(amt - back, f.currency)}</b>. When you mark it paid, each person shows under "Owed to you" until you tick Received.</p>}
+          </>;
+        })()}
         {h && <label className="toggle"><input type="checkbox" checked={f.shared} onChange={e => up("shared", e.target.checked)} /><span>Shared household</span></label>}
         {r.id && <label className="toggle"><input type="checkbox" checked={f.active} onChange={e => up("active", e.target.checked)} /><span>{f.every_months === 0 ? "Still to pay" : "Active"}</span></label>}
         {err && <p className="err">{err}</p>}

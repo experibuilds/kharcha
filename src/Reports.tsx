@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useStore, type Store } from "./App";
 import { budget, committeeInfo, goalsInfo, monthlyShare, planRate, tripInfo } from "./calc";
 import { Modal } from "./Plans";
-import { type Tx, addMonths, dateLabel, firstOfMonth, fmt, isPartnerCat, iso, lastOfMonth, monthKey, monthLabel, parse, today } from "./lib";
+import { type Tx, addMonths, isSpend, spend, dateLabel, firstOfMonth, fmt, isPartnerCat, iso, lastOfMonth, monthKey, monthLabel, parse, today } from "./lib";
 
 type PeriodKey = "this-week" | "last-week" | "this-month" | "last-month" | string; // or "m:YYYY-MM"
 interface Period { key: PeriodKey; label: string; start: string; end: string; prevStart: string; prevEnd: string; unit: "week" | "month" }
@@ -29,19 +29,19 @@ const r0 = (n: number) => Math.round(n);
 function analyse(st: Store, p: Period) {
   const tx = st.tx.filter(t => inP(t, p.start, p.end)).sort((a, b) => a.spent_on.localeCompare(b.spent_on));
   const prev = st.tx.filter(t => inP(t, p.prevStart, p.prevEnd));
-  const out = tx.filter(t => t.kind === "expense"), inc = tx.filter(t => t.kind === "income");
-  const spent = sum(out.map(t => t.amount_eur)), earned = sum(inc.map(t => t.amount_eur));
-  const prevSpent = sum(prev.filter(t => t.kind === "expense").map(t => t.amount_eur));
+  const out = tx.filter(isSpend), inc = tx.filter(t => t.kind === "income");
+  const spent = sum(out.map(spend)), earned = sum(inc.map(t => t.amount_eur));
+  const prevSpent = sum(prev.filter(isSpend).map(spend));
   const group = (rows: Tx[], key: (t: Tx) => string) => {
     const o: Record<string, { eur: number; n: number; pkr: number }> = {};
-    for (const t of rows) { const k = key(t); o[k] ||= { eur: 0, n: 0, pkr: 0 }; o[k].eur += t.amount_eur; o[k].n++; if (t.currency === "PKR") o[k].pkr += t.amount; }
+    for (const t of rows) { const k = key(t); const sg = t.kind === "refund" ? -1 : 1; o[k] ||= { eur: 0, n: 0, pkr: 0 }; o[k].eur += sg * t.amount_eur; if (sg > 0) o[k].n++; if (t.currency === "PKR") o[k].pkr += sg * t.amount; }
     return Object.entries(o).sort((a, b) => b[1].eur - a[1].eur);
   };
   const byCat = group(out, t => t.category);
-  const prevByCat = Object.fromEntries(group(prev.filter(t => t.kind === "expense"), t => t.category).map(([k, v]) => [k, v.eur]));
+  const prevByCat = Object.fromEntries(group(prev.filter(isSpend), t => t.category).map(([k, v]) => [k, v.eur]));
   const partner = st.profile.partner_label || "Wife";
   const partnerRows = group(out.filter(t => isPartnerCat(t.category, partner)), t => t.category.split(" · ")[1] || t.category);
-  const pkr = out.filter(t => t.currency === "PKR");
+  const pkr = out.filter(t => t.currency === "PKR" && t.kind === "expense");
   const committeePaid = st.committees.map(c => ({ c, i: committeeInfo(c, st.payments, planRate(st)), paid: st.payments.filter(pp => pp.committee_id === c.id && pp.month >= firstOfMonth(p.start) && pp.month <= p.end).length }));
   const upcoming = st.recurring.filter(r => r.active && r.kind === "expense" && r.next_due > p.end && r.next_due <= addMonths(p.end, 1)).sort((a, b) => a.next_due.localeCompare(b.next_due));
   const trips = st.trips.filter(t => t.start_date <= p.end && t.end_date >= p.start);
@@ -54,6 +54,8 @@ function simpleText(st: Store, p: Period) {
   const L: string[] = [];
   L.push(`💰 Our money — ${p.label}`, "");
   L.push(`We spent ${fmt(a.spent, "EUR", 0)}${a.earned ? ` and ${fmt(a.earned, "EUR", 0)} came in` : ""}.`);
+  const back = sum(a.out.filter(t => t.kind === "refund").map(t => t.amount_eur));
+  if (back > 0) L.push(`(That's after ${fmt(back)} paid back to us, e.g. flatmates' share of the rent.)`);
   if (a.prevSpent > 0) {
     const d = a.spent - a.prevSpent;
     L.push(Math.abs(d) < 5 ? `About the same as last ${p.unit}.` : d < 0 ? `That's ${fmt(-d, "EUR", 0)} less than last ${p.unit} 👍` : `That's ${fmt(d, "EUR", 0)} more than last ${p.unit}.`);
@@ -109,7 +111,7 @@ function detailedMarkdown(st: Store, p: Period, includeNotes: boolean) {
     ["Income (logged)", e2(a.earned)], ["Expenses (logged)", e2(a.spent)], ["Net", e2(a.earned - a.spent)],
     ["Expenses, comparison period", e2(a.prevSpent)], ["Change vs comparison", e2(a.spent - a.prevSpent)],
     ["Savings rate (net / income)", a.earned ? `${Math.round((a.earned - a.spent) / a.earned * 1000) / 10}%` : "n/a"],
-    ["Expense entries", a.out.length], ["Entries in PKR", a.pkr.length], ["PKR spent (original)", r0(sum(a.pkr.map(t => t.amount)))],
+    ["Expense entries", a.out.filter(t => t.kind === "expense").length], ["Paid back to you (refunds)", e2(sum(a.out.filter(t => t.kind === "refund").map(t => t.amount_eur)))], ["Entries in PKR", a.pkr.length], ["PKR spent (original)", r0(sum(a.pkr.map(t => t.amount)))],
   ]), "");
   M.push("## 3. Expenses by category", table(["Category", "EUR", "Share", "Count", "PKR (original)", "Comparison EUR", "Change EUR"],
     a.byCat.map(([k, v]) => [k, e2(v.eur), `${a.spent ? Math.round(v.eur / a.spent * 1000) / 10 : 0}%`, v.n, v.pkr ? r0(v.pkr) : "", e2(a.prevByCat[k] || 0), e2(v.eur - (a.prevByCat[k] || 0))])), "");
@@ -120,8 +122,8 @@ function detailedMarkdown(st: Store, p: Period, includeNotes: boolean) {
     for (const t of a.out) { const w = weekStart(t.spent_on); weeks[w] = (weeks[w] || 0) + t.amount_eur; }
     M.push("## 6. Expenses by week (week starting Monday)", table(["Week of", "EUR"], Object.entries(weeks).sort().map(([w, v]) => [w, e2(v)])), "");
   }
-  M.push("## 7. Recurring commitments (current)", table(["Name", "Type", "Category", "Amount", "Currency", "Frequency", "Next due", "Monthly EUR equivalent", "Active"],
-    st.recurring.map(r => [r.name, r.kind, r.category, r.amount, r.currency, r.every_months === 0 ? "one-time" : r.every_months === 1 ? "monthly" : `every ${r.every_months} months`, r.next_due, e2(r.kind === "expense" ? monthlyShare(r, st) : r.amount / Math.max(1, r.every_months)), r.active])), "");
+  M.push("## 7. Recurring commitments (current)", table(["Name", "Type", "Category", "Amount", "Paid back by others", "Currency", "Frequency", "Next due", "Monthly EUR equivalent (own share)", "Active"],
+    st.recurring.map(r => [r.name, r.kind, r.category, r.amount, r.share_back ? `${r.share_back} (${r.share_with || "others"})` : "", r.currency, r.every_months === 0 ? "one-time" : r.every_months === 1 ? "monthly" : `every ${r.every_months} months`, r.next_due, e2(r.kind === "expense" ? monthlyShare(r, st) : r.amount / Math.max(1, r.every_months)), r.active])), "");
   M.push("## 8. Committees (ROSCA)", table(["Name", "Monthly", "Currency", "Members", "Start", "End", "Payout month", "Pot", "Pot EUR", "Paid rounds", "Status"],
     st.committees.map(c => { const i = committeeInfo(c, st.payments, planRate(st)); return [c.name, c.monthly_amount, c.currency, c.members, c.start_month.slice(0, 7), i.end.slice(0, 7), c.payout_month.slice(0, 7), i.pot, e2(i.potEur), i.paidCount, i.finished ? "finished" : i.active ? `round ${i.round}` : "not started"]; })), "");
   M.push("## 9. Savings goals", table(["Goal", "Type", "Target EUR", "Saved EUR", "Committee payout counted EUR", "Target date", "Needed per month EUR"],
@@ -135,7 +137,7 @@ function detailedMarkdown(st: Store, p: Period, includeNotes: boolean) {
   ]), "");
   const head = ["date", "type", "category", "merchant", "amount", "currency", "pkr_per_eur", "amount_eur", "shared", "trip", "from_bill", ...(includeNotes ? ["note"] : [])];
   M.push(`## 12. All entries (${a.tx.length})`, table(head, a.tx.map(t => [t.spent_on, t.kind, t.category, t.merchant || "", t.amount, t.currency, t.pkr_per_eur, e2(t.amount_eur), t.household_id ? "yes" : "no", st.trips.find(x => x.id === t.trip_id)?.name || "", t.recurring_id ? "yes" : "no", ...(includeNotes ? [t.note || ""] : [])])), "");
-  M.push("## 13. Field definitions", "- amount: value in the original currency; amount_eur: EUR value at the entry's locked rate.", "- pkr_per_eur: PKR per 1 EUR used for that entry (market, the user's transfer rate, or derived from what was actually paid).", "- from_bill: entry created by marking a recurring bill as paid. trip: expense belongs to a planned trip (funded separately from the monthly budget).", "- Monthly EUR equivalent: monthly bills in full; rare costs divided by their interval; one-time costs spread over the months until due.");
+  M.push("## 13. Field definitions", "- amount: value in the original currency; amount_eur: EUR value at the entry's locked rate.", "- pkr_per_eur: PKR per 1 EUR used for that entry (market, the user's transfer rate, or derived from what was actually paid).", "- type refund: money paid back to the user (e.g. flatmates' share of rent); it reduces spending in its category.", "- from_bill: entry created by marking a recurring bill as paid. trip: expense belongs to a planned trip (funded separately from the monthly budget).", "- Monthly EUR equivalent: monthly bills in full; rare costs divided by their interval; one-time costs spread over the months until due.");
   return M.join("\n");
 }
 

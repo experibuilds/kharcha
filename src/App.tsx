@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  type Category, type Committee, type Goal, type Household, type Trip, type Member, type Payment, type Profile, type Recurring, type Tx,
+  type Category, type Committee, type Goal, type Household, type Owed, type Trip, type Member, type Payment, type Profile, type Recurring, type Tx,
   addMonths, errMsg, pkrPerEur, supabase, today,
 } from "./lib";
 import type { Data } from "./calc";
@@ -12,7 +12,7 @@ import Settings from "./Settings";
 import AddSheet from "./AddSheet";
 
 export interface Store extends Data {
-  session: Session; households: Household[]; members: Member[];
+  session: Session; households: Household[]; members: Member[]; owed: Owed[];
   reload: () => Promise<void>; toast: (m: string) => void;
   openAdd: (preset?: Partial<Tx>) => void;
 }
@@ -71,7 +71,7 @@ function Main({ session }: { session: Session }) {
       const since = addMonths(today(), -37);
       const q = <T,>(p: PromiseLike<{ data: T[] | null; error: { message: string } | null }>) =>
         Promise.resolve(p).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; });
-      const [profiles, households, members, tx, recurring, goals, committees, payments, categories, trips, rate] = await Promise.all([
+      const [profiles, households, members, tx, recurring, goals, committees, payments, categories, trips, owed, rate] = await Promise.all([
         q<Profile>(supabase.from("profiles").select("*").eq("id", session.user.id)),
         q<Household>(supabase.from("households").select("*")),
         q<Member>(supabase.from("household_members").select("*")),
@@ -82,6 +82,7 @@ function Main({ session }: { session: Session }) {
         q<Payment>(supabase.from("committee_payments").select("committee_id,month")),
         q<Category>(supabase.from("categories").select("*").order("name")),
         q<Trip>(supabase.from("trips").select("*").order("start_date", { ascending: false })),
+        q<Owed>(supabase.from("owed").select("*").is("received_tx", null).order("due_from")),
         pkrPerEur().catch(() => 300),
       ]);
       let profile = profiles[0];
@@ -96,7 +97,7 @@ function Main({ session }: { session: Session }) {
       setData({
         profile: num([profile], ["saving_pct", "emergency_months", "cash_now", "my_rate"])[0], households, members,
         categories: num(categories, ["monthly_budget"]), trips: num(trips, ["from_month_eur", "from_saving_eur", "from_cash_eur"]),
-        tx: num(tx, ["amount", "amount_eur", "pkr_per_eur"]), recurring: num(recurring, ["amount"]),
+        tx: num(tx, ["amount", "amount_eur", "pkr_per_eur"]), recurring: num(recurring, ["amount", "share_back"]), owed: num(owed, ["amount"]),
         goals: num(goals, ["target_amount", "saved_eur"]), committees: num(committees, ["monthly_amount"]), payments, rate,
       });
       setErr("");

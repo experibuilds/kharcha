@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useStore } from "./App";
 import { budget, categoryBudgets, committeeInfo, tripInfo } from "./calc";
-import { type Recurring, addMonths, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
+import { type Owed, type Recurring, addMonths, isSpend, spend, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
 
 export default function Home({ go }: { go: (t: "plans" | "insights") => void }) {
   const s = useStore();
@@ -14,7 +14,7 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
   const due = s.recurring.filter(r => r.active && daysUntil(r.next_due) <= Math.max(r.remind_days, 3));
   const committeesDue = s.committees.map(c => ({ c, i: committeeInfo(c, s.payments, s.rate) })).filter(x => x.i.active && !x.i.paidThisMonth);
   const tx = s.tx.filter(t => monthKey(t.spent_on) === monthKey(month) && (filter === "all" || (filter === "me" ? !t.household_id : !!t.household_id)));
-  const monthOut = tx.filter(t => t.kind === "expense").reduce((a, t) => a + t.amount_eur, 0);
+  const monthOut = tx.filter(isSpend).reduce((a, t) => a + spend(t), 0);
   const monthIn = tx.filter(t => t.kind === "income").reduce((a, t) => a + t.amount_eur, 0);
   const budgets = categoryBudgets(s);
   const activeTrip = s.trips.find(t => tripInfo(t, s).status !== "done");
@@ -51,6 +51,15 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
             <span><b>{fmt(b.plannedSaving, "EUR", 0)}</b> saving</span>
           </div>
         </div>
+      )}
+
+      {s.owed.length > 0 && (
+        <section>
+          <h3>Owed to you</h3>
+          <div className="card list">
+            {s.owed.map(o => <OwedRow key={o.id} o={o} />)}
+          </div>
+        </section>
       )}
 
       {(due.length > 0 || committeesDue.length > 0) && (
@@ -113,8 +122,8 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
                       <b>{t.merchant || t.category}</b>
                       <small className="muted">{t.merchant ? t.category : ""}{t.household_id ? " · shared" : ""}{t.trip_id ? " · trip" : ""}{who ? ` · ${who}` : ""}</small>
                     </span>
-                    <span className={"amt" + (t.kind === "income" ? " pos" : "")}>
-                      {t.kind === "income" ? "+" : "−"}{fmt(t.amount, t.currency)}
+                    <span className={"amt" + (t.kind !== "expense" ? " pos" : "")}>
+                      {t.kind !== "expense" ? "+" : "−"}{fmt(t.amount, t.currency)}{t.kind === "refund" && <small className="muted">paid back</small>}
                       {t.currency === "PKR" && <small className="muted">{fmt(t.amount_eur)}</small>}
                     </span>
                   </button>
@@ -149,6 +158,16 @@ function DueRow({ r }: { r: Recurring }) {
         category: r.category, merchant: r.name, spent_on: date, recurring_id: r.id, household_id: r.household_id,
       });
       if (error) throw error;
+      const share = Number(r.share_back) || 0;
+      if (r.kind === "expense" && share > 0) {
+        const names = (r.share_with || "").split(",").map(x => x.trim()).filter(Boolean);
+        const who = names.length ? names : ["Others"];
+        const each = Math.round(share / who.length * 100) / 100;
+        const rows = who.map((n, i) => ({ from_name: n, amount: i === who.length - 1 ? Math.round((share - each * (who.length - 1)) * 100) / 100 : each,
+          currency: r.currency, category: r.category, recurring_id: r.id, due_from: date, household_id: r.household_id }));
+        const { error: e3 } = await supabase.from("owed").insert(rows);
+        if (e3) throw e3;
+      }
       const { error: e2 } = await supabase.from("recurring").update(r.every_months === 0 ? { active: false } : { next_due: addMonths(r.next_due, r.every_months) }).eq("id", r.id);
       if (e2) throw e2;
       await s.reload(); s.toast(`${r.name} logged`);
@@ -182,6 +201,41 @@ function CommitteeDue({ id, name, amount, due, round }: { id: string; name: stri
     <div className="due">
       <span className="grow"><b>Committee · {name}</b><small className={d < 0 ? "err" : "muted"}>Round {round} · {amount} · {d < 0 ? `${-d} day${d === -1 ? "" : "s"} late` : d === 0 ? "due today" : d === 1 ? "due tomorrow" : `due in ${d} days`}</small></span>
       <button className="btn small primary" onClick={paid} disabled={busy}>Paid</button>
+    </div>
+  );
+}
+
+function OwedRow({ o }: { o: Owed }) {
+  const s = useStore();
+  const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState(false);
+  async function received() {
+    setBusy(true);
+    try {
+      const rate = o.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(today());
+      const { data, error } = await supabase.from("transactions").insert({
+        kind: "refund", amount: o.amount, currency: o.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(o.amount, o.currency, rate) * 100) / 100,
+        category: o.category, merchant: o.from_name, spent_on: today(), recurring_id: o.recurring_id, household_id: o.household_id,
+      }).select("id").single();
+      if (error) throw error;
+      const { error: e2 } = await supabase.from("owed").update({ received_tx: data.id }).eq("id", o.id);
+      if (e2) throw e2;
+      await s.reload(); s.toast(`${o.from_name} paid ${fmt(o.amount, o.currency)}`);
+    } catch (e) { s.toast(errMsg(e)); setBusy(false); }
+  }
+  async function forget() {
+    if (!armed) { setArmed(true); setTimeout(() => setArmed(false), 3000); return; }
+    setBusy(true);
+    const { error } = await supabase.from("owed").delete().eq("id", o.id);
+    if (error) { s.toast(errMsg(error)); setBusy(false); return; }
+    await s.reload();
+  }
+  const d = -daysUntil(o.due_from);
+  return (
+    <div className="due">
+      <span className="grow"><b>{o.from_name} · {fmt(o.amount, o.currency)}</b><small className="muted">{o.category} · since {dateLabel(o.due_from)}{d > 0 ? ` (${d} day${d > 1 ? "s" : ""})` : ""}</small></span>
+      <button className={"btn small ghost" + (armed ? " danger" : "")} onClick={forget} disabled={busy}>{armed ? "Remove?" : "✕"}</button>
+      <button className="btn small primary" onClick={received} disabled={busy}>Received</button>
     </div>
   );
 }
