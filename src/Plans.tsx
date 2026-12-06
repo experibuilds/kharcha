@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useStore } from "./App";
 import { committeeInfo, goalsInfo, isOneTime, monthlyShare } from "./calc";
 import Trips from "./Trips";
+import { logBillPayment } from "./Home";
 import {
   type Committee, type Cur, type Goal, type Kind, type Recurring, addMonths, catList, dateLabel,
   errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, supabase, toEur, today,
@@ -157,6 +158,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
           </>;
         })()}
         {h && <label className="toggle"><input type="checkbox" checked={f.shared} onChange={e => up("shared", e.target.checked)} /><span>Shared household</span></label>}
+        {r.id && <LogPayment r={r as Recurring} />}
         {r.id && <label className="toggle"><input type="checkbox" checked={f.active} onChange={e => up("active", e.target.checked)} /><span>{f.every_months === 0 ? "Still to pay" : "Active"}</span></label>}
         {err && <p className="err">{err}</p>}
         <div className="row gap">
@@ -165,6 +167,34 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
         </div>
       </form>
     </Modal>
+  );
+}
+
+function LogPayment({ r }: { r: Recurring }) {
+  const s = useStore();
+  const [date, setDate] = useState(today());
+  const [busy, setBusy] = useState(false);
+  const month = date.slice(0, 7);
+  const done = s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind && t.spent_on.slice(0, 7) === month);
+  const label = monthLabel(date, true).split(" ")[0];
+  async function log() {
+    setBusy(true);
+    try {
+      // advance the due date only if this payment is the one currently due
+      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= month);
+      await s.reload(); s.toast(`${r.name}: ${label} ${r.kind === "income" ? "received" : "payment"} logged`);
+    } catch (e) { s.toast(errMsg(e)); }
+    setBusy(false);
+  }
+  return (
+    <div className="note">
+      <b>{r.kind === "income" ? "Already received" : "Already paid"}?</b> {done.length > 0 && <span className="ok">✓ {label} logged{done.length > 1 ? ` (${done.length}×)` : ""}</span>}
+      <div className="row gap">
+        <input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} aria-label="Payment date" />
+        <button type="button" className="btn small primary" onClick={log} disabled={busy}>{busy ? "Logging…" : `Log ${label} ${r.kind === "income" ? "income" : "payment"}`}</button>
+      </div>
+      <p className="muted small">Logs it as this bill (so it isn't counted twice in your budget){r.share_back > 0 ? " and adds your flatmates to “Owed to you”" : ""}.</p>
+    </div>
   );
 }
 

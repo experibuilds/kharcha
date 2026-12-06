@@ -44,6 +44,8 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
   // trips covering the chosen date
   const trip = useMemo(() => s.trips.find(t => date >= t.start_date && date <= t.end_date) || null, [s.trips, date]);
   const [inTrip, setInTrip] = useState<boolean>(preset.id ? !!preset.trip_id : true);
+  const [billId, setBillId] = useState<string>(preset.recurring_id || "");
+  const bills = useMemo(() => s.recurring.filter(r => r.kind === kind && r.category === cat), [s.recurring, kind, cat]);
 
   // most-used categories first
   const cats = useMemo(() => {
@@ -78,6 +80,7 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
         category: cat, merchant: merchant.trim() || null, note: note.trim() || null, spent_on: date,
         household_id: shared && household ? household.id : null,
         trip_id: trip && inTrip && kind === "expense" ? trip.id : null,
+        recurring_id: kind !== "refund" && billId && bills.some(b => b.id === billId) ? billId : null,
       };
       const { error } = editing
         ? await supabase.from("transactions").update(row).eq("id", preset.id!)
@@ -167,6 +170,14 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
           <input type="date" value={date} max={today()} min={addMonths(today(), -60)} onChange={e => setDate(e.target.value || today())} aria-label="Date" />
         </div>
 
+        {kind !== "refund" && bills.length > 0 && (
+          <label className="bill-link">Is this one of your bills?
+            <select value={billId} onChange={e => setBillId(e.target.value)}>
+              <option value="">No — a normal {kind === "income" ? "income" : "expense"}</option>
+              {bills.map(b => <option key={b.id} value={b.id}>Yes — {b.name} ({fmt(b.amount, b.currency)})</option>)}
+            </select>
+          </label>
+        )}
         {trip && kind === "expense" && (
           <label className="toggle"><input type="checkbox" checked={inTrip} onChange={e => setInTrip(e.target.checked)} /><span>Part of trip: <b>{trip.name}</b></span></label>
         )}

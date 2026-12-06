@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useStore } from "./App";
+import { useStore, type Store } from "./App";
 import { budget, categoryBudgets, committeeInfo, tripInfo } from "./calc";
 import { type Owed, type Recurring, addMonths, isSpend, spend, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
 
@@ -151,25 +151,7 @@ function DueRow({ r }: { r: Recurring }) {
   async function paid() {
     setBusy(true);
     try {
-      const date = r.next_due > today() ? today() : r.next_due;
-      const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
-      const { error } = await supabase.from("transactions").insert({
-        kind: r.kind, amount: r.amount, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(r.amount, r.currency, rate) * 100) / 100,
-        category: r.category, merchant: r.name, spent_on: date, recurring_id: r.id, household_id: r.household_id,
-      });
-      if (error) throw error;
-      const share = Number(r.share_back) || 0;
-      if (r.kind === "expense" && share > 0) {
-        const names = (r.share_with || "").split(",").map(x => x.trim()).filter(Boolean);
-        const who = names.length ? names : ["Others"];
-        const each = Math.round(share / who.length * 100) / 100;
-        const rows = who.map((n, i) => ({ from_name: n, amount: i === who.length - 1 ? Math.round((share - each * (who.length - 1)) * 100) / 100 : each,
-          currency: r.currency, category: r.category, recurring_id: r.id, due_from: date, household_id: r.household_id }));
-        const { error: e3 } = await supabase.from("owed").insert(rows);
-        if (e3) throw e3;
-      }
-      const { error: e2 } = await supabase.from("recurring").update(r.every_months === 0 ? { active: false } : { next_due: addMonths(r.next_due, r.every_months) }).eq("id", r.id);
-      if (e2) throw e2;
+      await logBillPayment(s, r, r.next_due > today() ? today() : r.next_due, true);
       await s.reload(); s.toast(`${r.name} logged`);
     } catch (e) { s.toast(errMsg(e)); setBusy(false); }
   }
@@ -238,4 +220,28 @@ function OwedRow({ o }: { o: Owed }) {
       <button className="btn small primary" onClick={received} disabled={busy}>Received</button>
     </div>
   );
+}
+
+/** Log a payment (or income) for a recurring bill. advance=true moves the bill to its next due date. */
+export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean) {
+  const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
+  const { error } = await supabase.from("transactions").insert({
+    kind: r.kind, amount: r.amount, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(r.amount, r.currency, rate) * 100) / 100,
+    category: r.category, merchant: r.name, spent_on: date, recurring_id: r.id, household_id: r.household_id,
+  });
+  if (error) throw error;
+  const share = Number(r.share_back) || 0;
+  if (r.kind === "expense" && share > 0) {
+    const names = (r.share_with || "").split(",").map(x => x.trim()).filter(Boolean);
+    const who = names.length ? names : ["Others"];
+    const each = Math.round(share / who.length * 100) / 100;
+    const rows = who.map((n, i) => ({ from_name: n, amount: i === who.length - 1 ? Math.round((share - each * (who.length - 1)) * 100) / 100 : each,
+      currency: r.currency, category: r.category, recurring_id: r.id, due_from: date, household_id: r.household_id }));
+    const { error: e3 } = await supabase.from("owed").insert(rows);
+    if (e3) throw e3;
+  }
+  if (advance) {
+    const { error: e2 } = await supabase.from("recurring").update(r.every_months === 0 ? { active: false } : { next_due: addMonths(r.next_due, r.every_months) }).eq("id", r.id);
+    if (e2) throw e2;
+  }
 }

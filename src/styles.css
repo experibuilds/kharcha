@@ -202,3 +202,5 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
   .print-area, .print-area * { visibility: visible; }
   .print-area { position: absolute; left: 0; top: 0; width: 100%; background: #fff; color: #000; font-size: 13pt; }
 }
+.bill-link { margin: 4px 0 8px; }
+.note .row.gap input { width: auto; flex: 1; }
