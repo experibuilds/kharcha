@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useStore, type Store } from "./App";
 import { budget, committeeInfo, goalsInfo, monthlyShare, planRate, tripInfo } from "./calc";
 import { Modal } from "./Plans";
-import { type Tx, addMonths, isSpend, spend, dateLabel, firstOfMonth, fmt, isPartnerCat, iso, lastOfMonth, monthKey, monthLabel, parse, today } from "./lib";
+import { type Tx, addMonths, bookDate, isSpend, spend, txMonth, dateLabel, firstOfMonth, fmt, isPartnerCat, iso, lastOfMonth, monthKey, monthLabel, parse, today } from "./lib";
 
 type PeriodKey = "this-week" | "last-week" | "this-month" | "last-month" | string; // or "m:YYYY-MM"
 interface Period { key: PeriodKey; label: string; start: string; end: string; prevStart: string; prevEnd: string; unit: "week" | "month" }
@@ -23,7 +23,7 @@ function period(key: PeriodKey): Period {
 }
 
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-const inP = (t: Tx, s: string, e: string) => t.spent_on >= s && t.spent_on <= e;
+const inP = (t: Tx, s: string, e: string) => bookDate(t) >= s && bookDate(t) <= e;
 const r0 = (n: number) => Math.round(n);
 
 function analyse(st: Store, p: Period) {
@@ -136,7 +136,7 @@ function detailedMarkdown(st: Store, p: Period, includeNotes: boolean) {
     ["Day-to-day spent so far", e2(b.spentVariable)], ["Left", e2(b.left)], ["Avg day-to-day spend (last 3 months)", e2(b.avgVariable)],
   ]), "");
   const head = ["date", "type", "category", "merchant", "amount", "currency", "pkr_per_eur", "amount_eur", "shared", "trip", "from_bill", ...(includeNotes ? ["note"] : [])];
-  M.push(`## 12. All entries (${a.tx.length})`, table(head, a.tx.map(t => [t.spent_on, t.kind, t.category, t.merchant || "", t.amount, t.currency, t.pkr_per_eur, e2(t.amount_eur), t.household_id ? "yes" : "no", st.trips.find(x => x.id === t.trip_id)?.name || "", t.recurring_id ? "yes" : "no", ...(includeNotes ? [t.note || ""] : [])])), "");
+  M.push(`## 12. All entries (${a.tx.length})`, table(head, a.tx.map(t => [t.spent_on + (t.for_month && txMonth(t) !== t.spent_on.slice(0, 7) ? ` (for ${txMonth(t)})` : ""), t.kind, t.category, t.merchant || "", t.amount, t.currency, t.pkr_per_eur, e2(t.amount_eur), t.household_id ? "yes" : "no", st.trips.find(x => x.id === t.trip_id)?.name || "", t.recurring_id ? "yes" : "no", ...(includeNotes ? [t.note || ""] : [])])), "");
   M.push("## 13. Field definitions", "- amount: value in the original currency; amount_eur: EUR value at the entry's locked rate.", "- pkr_per_eur: PKR per 1 EUR used for that entry (market, the user's transfer rate, or derived from what was actually paid).", "- type refund: money paid back to the user (e.g. flatmates' share of rent); it reduces spending in its category.", "- from_bill: entry created by marking a recurring bill as paid. trip: expense belongs to a planned trip (funded separately from the monthly budget).", "- Monthly EUR equivalent: monthly bills in full; rare costs divided by their interval; one-time costs spread over the months until due.");
   return M.join("\n");
 }
@@ -151,7 +151,7 @@ function download(name: string, text: string, type: string) {
 export default function Reports() {
   const s = useStore();
   const months = useMemo(() => {
-    const set = new Set(s.tx.map(t => monthKey(t.spent_on)));
+    const set = new Set(s.tx.map(t => txMonth(t)));
     return [...set].sort().reverse().filter(m => m < monthKey(addMonths(firstOfMonth(today()), -1)));
   }, [s.tx]);
   const [key, setKey] = useState<PeriodKey>("this-month");

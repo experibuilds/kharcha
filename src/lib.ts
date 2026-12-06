@@ -18,6 +18,7 @@ export interface Tx {
   id: string; user_id: string; household_id: string | null; kind: Kind; amount: number; currency: Cur;
   pkr_per_eur: number; amount_eur: number; category: string; merchant: string | null; note: string | null;
   spent_on: string; recurring_id: string | null; trip_id: string | null;
+  for_month: string | null; // a bill paid early/late can count for another month
 }
 export interface Owed {
   id: string; user_id: string; household_id: string | null; from_name: string; amount: number; currency: Cur; category: string;
@@ -68,6 +69,9 @@ export function iso(d: Date) {
 }
 export function parse(s: string) { const [y, m, d] = s.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d || 1); }
 export const monthKey = (s: string) => s.slice(0, 7);
+/** The month an entry counts for: its "for month" if set (e.g. December rent paid on 30 Nov), else the day it happened. */
+export const txMonth = (t: { spent_on: string; for_month?: string | null }) => (t.for_month || t.spent_on).slice(0, 7);
+export const bookDate = (t: { spent_on: string; for_month?: string | null }) => t.for_month && t.for_month.slice(0, 7) !== t.spent_on.slice(0, 7) ? t.for_month : t.spent_on;
 export function addMonths(s: string, n: number) {
   const d = parse(s); const day = d.getDate();
   const t = new Date(d.getFullYear(), d.getMonth() + n, 1);

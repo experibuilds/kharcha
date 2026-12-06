@@ -5,7 +5,7 @@ import Trips from "./Trips";
 import { logBillPayment } from "./Home";
 import {
   type Committee, type Cur, type Goal, type Kind, type Recurring, addMonths, catList, dateLabel,
-  errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, supabase, toEur, today,
+  errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, txMonth, supabase, toEur, today,
 } from "./lib";
 
 type Seg = "bills" | "committees" | "goals" | "trips";
@@ -173,27 +173,31 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
 function LogPayment({ r }: { r: Recurring }) {
   const s = useStore();
   const [date, setDate] = useState(today());
+  const [forM, setForM] = useState(today().slice(0, 7));
   const [busy, setBusy] = useState(false);
-  const month = date.slice(0, 7);
-  const done = s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind && t.spent_on.slice(0, 7) === month);
-  const label = monthLabel(date, true).split(" ")[0];
+  const options = [-1, 0, 1].map(k => addMonths(date.slice(0, 7) + "-01", k).slice(0, 7));
+  const done = s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind && txMonth(t) === forM);
+  const label = monthLabel(forM + "-01", true).split(" ")[0];
   async function log() {
     setBusy(true);
     try {
-      // advance the due date only if this payment is the one currently due
-      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= month);
-      await s.reload(); s.toast(`${r.name}: ${label} ${r.kind === "income" ? "received" : "payment"} logged`);
+      // advance the due date only if this payment covers the one currently due
+      await logBillPayment(s, r, date, r.next_due.slice(0, 7) <= forM, forM + "-01");
+      await s.reload(); s.toast(`${r.name}: ${label} ${r.kind === "income" ? "income" : "payment"} logged`);
     } catch (e) { s.toast(errMsg(e)); }
     setBusy(false);
   }
   return (
     <div className="note">
       <b>{r.kind === "income" ? "Already received" : "Already paid"}?</b> {done.length > 0 && <span className="ok">✓ {label} logged{done.length > 1 ? ` (${done.length}×)` : ""}</span>}
-      <div className="row gap">
-        <input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} aria-label="Payment date" />
-        <button type="button" className="btn small primary" onClick={log} disabled={busy}>{busy ? "Logging…" : `Log ${label} ${r.kind === "income" ? "income" : "payment"}`}</button>
+      <div className="grid2">
+        <label>{r.kind === "income" ? "Received on" : "Paid on"}<input type="date" value={date} max={today()} onChange={e => setDate(e.target.value || today())} /></label>
+        <label>Counts for<select value={forM} onChange={e => setForM(e.target.value)}>
+          {[...new Set([...options, forM])].sort().map(m => <option key={m} value={m}>{monthLabel(m + "-01", true)}</option>)}
+        </select></label>
       </div>
-      <p className="muted small">Logs it as this bill (so it isn't counted twice in your budget){r.share_back > 0 ? " and adds your flatmates to “Owed to you”" : ""}.</p>
+      <button type="button" className="btn small primary" onClick={log} disabled={busy}>{busy ? "Logging…" : `Log ${label} ${r.kind === "income" ? "income" : "payment"}`}</button>
+      <p className="muted small">E.g. December rent paid on 30 Nov → Paid on 30 Nov, Counts for December. Logged as this bill so it isn't counted twice{r.share_back > 0 ? "; your flatmates are added to “Owed to you”" : ""}.</p>
     </div>
   );
 }

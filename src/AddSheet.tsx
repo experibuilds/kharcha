@@ -45,6 +45,9 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
   const trip = useMemo(() => s.trips.find(t => date >= t.start_date && date <= t.end_date) || null, [s.trips, date]);
   const [inTrip, setInTrip] = useState<boolean>(preset.id ? !!preset.trip_id : true);
   const [billId, setBillId] = useState<string>(preset.recurring_id || "");
+  const [forM, setForM] = useState<string>((preset.for_month || preset.spent_on || today()).slice(0, 7));
+  const firstDate = useRef(true);
+  useEffect(() => { if (firstDate.current) { firstDate.current = false; return; } setForM(date.slice(0, 7)); }, [date]);
   const bills = useMemo(() => s.recurring.filter(r => r.kind === kind && r.category === cat), [s.recurring, kind, cat]);
 
   // most-used categories first
@@ -81,6 +84,7 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
         household_id: shared && household ? household.id : null,
         trip_id: trip && inTrip && kind === "expense" ? trip.id : null,
         recurring_id: kind !== "refund" && billId && bills.some(b => b.id === billId) ? billId : null,
+        for_month: kind !== "refund" && billId && forM !== date.slice(0, 7) ? forM + "-01" : null,
       };
       const { error } = editing
         ? await supabase.from("transactions").update(row).eq("id", preset.id!)
@@ -175,6 +179,13 @@ export default function AddSheet({ preset, onClose }: { preset: Partial<Tx>; onC
             <select value={billId} onChange={e => setBillId(e.target.value)}>
               <option value="">No — a normal {kind === "income" ? "income" : "expense"}</option>
               {bills.map(b => <option key={b.id} value={b.id}>Yes — {b.name} ({fmt(b.amount, b.currency)})</option>)}
+            </select>
+          </label>
+        )}
+        {kind !== "refund" && billId && (
+          <label className="bill-link">Counts for month
+            <select value={forM} onChange={e => setForM(e.target.value)}>
+              {[...new Set([-1, 0, 1].map(k => addMonths(date.slice(0, 7) + "-01", k).slice(0, 7)).concat(forM))].sort().map(m => <option key={m} value={m}>{m === date.slice(0, 7) ? `${new Date(m + "-01").toLocaleDateString("en-GB", { month: "long" })} (same as date)` : new Date(m + "-01").toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</option>)}
             </select>
           </label>
         )}

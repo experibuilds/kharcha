@@ -1,6 +1,6 @@
 import {
   fmt, type Category, type Committee, type Goal, type Payment, type Profile, type Recurring, type Trip, type Tx,
-  addMonths, firstOfMonth, isSpend, monthKey, monthsBetween, parse, spend, toEur, today,
+  addMonths, firstOfMonth, isSpend, monthKey, txMonth, monthsBetween, parse, spend, toEur, today,
 } from "./lib";
 
 export interface Data {
@@ -72,9 +72,9 @@ export function budget(d: Data, opts: { excludeTrip?: string } = {}) {
 
   const thisM = monthKey(today());
   const prev3 = [1, 2, 3].map(i => monthKey(addMonths(today(), -i)));
-  const incomeTx = (m: string) => sum(tx.filter(t => t.kind === "income" && monthKey(t.spent_on) === m).map(t => t.amount_eur));
-  const variableTx = (m: string) => sum(tx.filter(t => isVariable(t) && monthKey(t.spent_on) === m).map(spend));
-  const histMonths = prev3.filter(m => tx.some(t => monthKey(t.spent_on) === m));
+  const incomeTx = (m: string) => sum(tx.filter(t => t.kind === "income" && txMonth(t) === m).map(t => t.amount_eur));
+  const variableTx = (m: string) => sum(tx.filter(t => isVariable(t) && txMonth(t) === m).map(spend));
+  const histMonths = prev3.filter(m => tx.some(t => txMonth(t) === m));
   const avgIncomeTx = histMonths.length ? sum(histMonths.map(incomeTx)) / histMonths.length : 0;
   const avgVariable = histMonths.length ? sum(histMonths.map(variableTx)) / histMonths.length : variableTx(thisM);
 
@@ -95,7 +95,7 @@ export function budget(d: Data, opts: { excludeTrip?: string } = {}) {
   const left = safeMonth - spentVariable - tripFromMonth - tripOverspend;
   const now = parse(today());
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
-  const spentThisMonth = sum(tx.filter(t => isSpend(t) && monthKey(t.spent_on) === thisM).map(spend));
+  const spentThisMonth = sum(tx.filter(t => isSpend(t) && txMonth(t) === thisM).map(spend));
   return {
     income, recIncome, fixed, rareSetAside, committee, committed, goalNeed, baseSaving, plannedSaving, savingCut,
     safeMonth, spentVariable, tripFromMonth, tripOverspend, monthTrips, left, perDay: left / daysLeft, daysLeft,
@@ -123,8 +123,8 @@ export function emergencyTarget(d: Data) {
   const exp = d.recurring.filter(r => r.active && r.kind === "expense");
   const fixed = sum(exp.filter(r => r.every_months === 1).map(r => monthlyShare(r, d)));
   const rare = sum(exp.filter(r => r.every_months > 1).map(r => monthlyShare(r, d)));
-  const months = [1, 2, 3].map(i => monthKey(addMonths(today(), -i))).filter(m => d.tx.some(t => monthKey(t.spent_on) === m));
-  const v = (m: string) => sum(d.tx.filter(t => isVariable(t) && monthKey(t.spent_on) === m).map(spend));
+  const months = [1, 2, 3].map(i => monthKey(addMonths(today(), -i))).filter(m => d.tx.some(t => txMonth(t) === m));
+  const v = (m: string) => sum(d.tx.filter(t => isVariable(t) && txMonth(t) === m).map(spend));
   const avgVariable = months.length ? sum(months.map(v)) / months.length : v(monthKey(today()));
   return d.profile.emergency_months * (fixed + rare + avgVariable);
 }
@@ -174,7 +174,7 @@ export function tripCapacity(d: Data, startDate: string, excludeTrip?: string) {
 // ---------- category budgets ----------
 export function categoryBudgets(d: Data, month = monthKey(today())) {
   return d.categories.filter(c => c.kind === "expense" && c.monthly_budget != null && c.monthly_budget > 0).map(c => {
-    const txs = d.tx.filter(t => isSpend(t) && t.category === c.name && monthKey(t.spent_on) === month);
+    const txs = d.tx.filter(t => isSpend(t) && t.category === c.name && txMonth(t) === month);
     const spent = sum(txs.map(spend));
     return { c, spent, count: txs.filter(t => t.kind === "expense").length, budget: c.monthly_budget!, pct: spent / c.monthly_budget! };
   }).sort((a, b) => b.pct - a.pct);
@@ -186,11 +186,11 @@ export function insights(d: Data) {
   const thisM = monthKey(today());
   const months6 = [5, 4, 3, 2, 1, 0].map(i => monthKey(addMonths(firstOfMonth(today()), -i)));
   const exp = tx.filter(isSpend);
-  const trend = months6.map(m => ({ m, total: sum(exp.filter(t => monthKey(t.spent_on) === m).map(spend)) }));
+  const trend = months6.map(m => ({ m, total: sum(exp.filter(t => txMonth(t) === m).map(spend)) }));
 
   const byCat = (m: string) => {
     const o: Record<string, number> = {};
-    for (const t of exp) if (monthKey(t.spent_on) === m && !t.trip_id) o[t.category] = (o[t.category] || 0) + spend(t);
+    for (const t of exp) if (txMonth(t) === m && !t.trip_id) o[t.category] = (o[t.category] || 0) + spend(t);
     return o;
   };
   const cur = byCat(thisM);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useStore, type Store } from "./App";
 import { budget, categoryBudgets, committeeInfo, tripInfo } from "./calc";
-import { type Owed, type Recurring, addMonths, isSpend, spend, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
+import { type Owed, type Recurring, addMonths, isSpend, spend, txMonth, dateLabel, daysUntil, errMsg, firstOfMonth, fmt, lastOfMonth, monthKey, monthLabel, pkrPerEur, supabase, toEur, today } from "./lib";
 
 export default function Home({ go }: { go: (t: "plans" | "insights") => void }) {
   const s = useStore();
@@ -13,7 +13,7 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
 
   const due = s.recurring.filter(r => r.active && daysUntil(r.next_due) <= Math.max(r.remind_days, 3));
   const committeesDue = s.committees.map(c => ({ c, i: committeeInfo(c, s.payments, s.rate) })).filter(x => x.i.active && !x.i.paidThisMonth);
-  const tx = s.tx.filter(t => monthKey(t.spent_on) === monthKey(month) && (filter === "all" || (filter === "me" ? !t.household_id : !!t.household_id)));
+  const tx = s.tx.filter(t => txMonth(t) === monthKey(month) && (filter === "all" || (filter === "me" ? !t.household_id : !!t.household_id)));
   const monthOut = tx.filter(isSpend).reduce((a, t) => a + spend(t), 0);
   const monthIn = tx.filter(t => t.kind === "income").reduce((a, t) => a + t.amount_eur, 0);
   const budgets = categoryBudgets(s);
@@ -120,7 +120,7 @@ export default function Home({ go }: { go: (t: "plans" | "insights") => void }) 
                     <span className="cat-dot" aria-hidden>{t.category.slice(0, 1)}</span>
                     <span className="grow">
                       <b>{t.merchant || t.category}</b>
-                      <small className="muted">{t.merchant ? t.category : ""}{t.household_id ? " · shared" : ""}{t.trip_id ? " · trip" : ""}{who ? ` · ${who}` : ""}</small>
+                      <small className="muted">{t.for_month && t.for_month.slice(0, 7) !== t.spent_on.slice(0, 7) ? `for ${monthLabel(t.for_month)} · paid ${dateLabel(t.spent_on)} · ` : ""}{t.merchant ? t.category : ""}{t.household_id ? " · shared" : ""}{t.trip_id ? " · trip" : ""}{who ? ` · ${who}` : ""}</small>
                     </span>
                     <span className={"amt" + (t.kind !== "expense" ? " pos" : "")}>
                       {t.kind !== "expense" ? "+" : "−"}{fmt(t.amount, t.currency)}{t.kind === "refund" && <small className="muted">paid back</small>}
@@ -151,7 +151,7 @@ function DueRow({ r }: { r: Recurring }) {
   async function paid() {
     setBusy(true);
     try {
-      await logBillPayment(s, r, r.next_due > today() ? today() : r.next_due, true);
+      await logBillPayment(s, r, r.next_due > today() ? today() : r.next_due, true, r.next_due);
       await s.reload(); s.toast(`${r.name} logged`);
     } catch (e) { s.toast(errMsg(e)); setBusy(false); }
   }
@@ -223,11 +223,12 @@ function OwedRow({ o }: { o: Owed }) {
 }
 
 /** Log a payment (or income) for a recurring bill. advance=true moves the bill to its next due date. */
-export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean) {
+export async function logBillPayment(s: Store, r: Recurring, date: string, advance: boolean, forMonth?: string) {
   const rate = r.currency === "PKR" && s.profile.my_rate ? s.profile.my_rate : await pkrPerEur(date);
   const { error } = await supabase.from("transactions").insert({
     kind: r.kind, amount: r.amount, currency: r.currency, pkr_per_eur: rate, amount_eur: Math.round(toEur(r.amount, r.currency, rate) * 100) / 100,
     category: r.category, merchant: r.name, spent_on: date, recurring_id: r.id, household_id: r.household_id,
+    for_month: forMonth && forMonth.slice(0, 7) !== date.slice(0, 7) ? forMonth.slice(0, 7) + "-01" : null,
   });
   if (error) throw error;
   const share = Number(r.share_back) || 0;
