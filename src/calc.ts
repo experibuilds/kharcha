@@ -29,7 +29,13 @@ export function wallet(d: Data) {
   const since = ts.reduce((m, t) => (t.sent_on < m ? t.sent_on : m), ts[0].sent_on);
   const received = sum(ts.map(t => t.pkr_received));
   const spentTx = sum(d.tx.filter(t => t.currency === "PKR" && t.spent_on >= since && (t.kind === "expense" || t.kind === "refund")).map(t => (t.kind === "refund" ? -t.amount : t.amount)));
-  const committeePaid = sum(d.payments.filter(p => p.month >= since.slice(0, 7) + "-01").map(p => { const c = d.committees.find(x => x.id === p.committee_id); return c && c.currency === "PKR" ? c.monthly_amount : 0; }));
+  // a committee payment counts if its due date is on/after the first transfer (earlier ones were paid with older money)
+  const committeePaid = sum(d.payments.map(p => {
+    const c = d.committees.find(x => x.id === p.committee_id);
+    if (!c || c.currency !== "PKR") return 0;
+    const due = p.month.slice(0, 8) + String(c.due_day).padStart(2, "0");
+    return due >= since ? c.monthly_amount : 0;
+  }));
   const last = [...ts].sort((a, b) => b.sent_on.localeCompare(a.sent_on))[0];
   return { received, spent: spentTx + committeePaid, left: received - spentTx - committeePaid, since, last, lastRate: transferRate(last), eurSent: sum(ts.map(t => t.eur_sent + t.fee_eur)) };
 }
