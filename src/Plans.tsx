@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "./App";
-import { committeeInfo, currentCycle, cycleKey, goalsInfo, isOneTime, monthlyShare, planRate, rateFor } from "./calc";
+import { committeeInfo, currentCycle, cycleKey, goalsInfo, labelOfPayday, isOneTime, monthlyShare, planRate, rateFor } from "./calc";
 import Trips from "./Trips";
 import { logBillPayment } from "./Home";
 import {
   type Committee, type Cur, type Goal, type Kind, type Recurring, addMonths, catList, dateLabel,
-  coveredMonths, errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, pkrPerEur, txMonth, supabase, toEur, today,
+  coveredMonths, errMsg, firstOfMonth, fmt, monthLabel, monthsBetween, parse, pkrPerEur, txMonth, supabase, toEur, today,
 } from "./lib";
 
 type Seg = "bills" | "committees" | "goals" | "trips";
@@ -173,7 +173,7 @@ function RecurringForm({ r, onClose }: { r: Partial<Recurring>; onClose: () => v
 function LogPayment({ r }: { r: Recurring }) {
   const s = useStore();
   const [date, setDate] = useState(today());
-  const [sel, setSel] = useState<string[]>([currentCycle(s)]);
+  const [sel, setSel] = useState<string[]>([r.kind === "income" ? labelOfPayday(today()) : currentCycle(s)]);
   const [each, setEach] = useState(String(r.amount));
   const [rateTxt, setRateTxt] = useState("");
   const [market, setMarket] = useState<number | null>(null);
@@ -184,7 +184,17 @@ function LogPayment({ r }: { r: Recurring }) {
   // months to choose from: 6 before the payment date up to 2 after
   const options = Array.from({ length: 9 }, (_, k) => addMonths(cycleKey(s, date) + "-01", k - 6).slice(0, 7));
   const loggedMonths = new Set(s.tx.filter(t => t.recurring_id === r.id && t.kind === r.kind).flatMap(coveredMonths));
+  useEffect(() => { if (r.kind === "income") setSel([labelOfPayday(date)]); }, [date, r.kind]);
   const picked = sel.filter(m => !loggedMonths.has(m));
+  // salary: the received date decides the month (28th–2nd → next month), and one salary per pay date
+  let incomeProblem = "";
+  if (r.kind === "income" && r.every_months === 1) {
+    const dateMonth = labelOfPayday(date);
+    const near = s.tx.find(t => t.recurring_id === r.id && t.kind === "income" && Math.abs(parse(t.spent_on).getTime() - parse(date).getTime()) < 10 * 864e5);
+    if (near) incomeProblem = `You already logged ${r.name} received on ${dateLabel(near.spent_on)}. To log another month, set the date you actually received that one.`;
+    else if (picked.length && picked.some(m => m !== dateMonth))
+      incomeProblem = `Received on ${dateLabel(date)} = ${monthLabel(dateMonth + "-01", true).split(" ")[0]}'s ${r.name.toLowerCase()}. For ${picked.filter(m => m !== dateMonth).map(m => monthLabel(m + "-01", true).split(" ")[0]).join(", ")}, set the date you received it (around the end of the month before).`;
+  }
   const n = picked.length;
   const per = parseFloat(each.replace(",", ".")) || 0;
   const toggle = (m: string) => setSel(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m].sort());
@@ -238,9 +248,10 @@ function LogPayment({ r }: { r: Recurring }) {
           </button>
         ))}
       </div>
-      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || !n || !(per > 0)}>
-        {busy ? "Logging…" : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
+      <button type="button" className="btn small primary" style={{ marginTop: 10 }} onClick={log} disabled={busy || !n || !(per > 0) || !!incomeProblem}>
+        {busy ? "Logging…" : incomeProblem ? "Check the date" : !n ? "Pick a month" : `Log ${label}${n > 1 ? ` · ${fmt(per * n, r.currency)} total` : ""}`}
       </button>
+      {incomeProblem && <p className="small err">{incomeProblem}</p>}
       <p className="muted small">{help}</p>
     </div>
   );
